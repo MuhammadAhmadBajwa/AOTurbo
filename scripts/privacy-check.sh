@@ -2,12 +2,13 @@
 set -euo pipefail
 
 # AOTurbo Privacy, Secret, and Commit Hygiene Checker
-# Portable across macOS (BSD) and Linux (GNU) environments.
+# Portable across macOS (BSD bash 3.2+/grep) and Linux (GNU bash/grep).
 #
 # Usage:
 #   ./scripts/privacy-check.sh --staged
 #   ./scripts/privacy-check.sh --repo
 #   ./scripts/privacy-check.sh --commit-msg <path-to-commit-msg-file>
+#   ./scripts/privacy-check.sh --commit-range <git-rev-range>
 
 RED='\033[0;31m'
 YELLOW='\033[0;33m'
@@ -26,97 +27,132 @@ warn() {
   printf "${YELLOW}[privacy-check] WARN:${NC} %s\n" "$1" >&2
 }
 
-# Build regexes dynamically so this script does not match itself when audited.
-PATH_RE='(/(Users|home)/[A-Za-z0-9._-]+|C:\\Users\\[A-Za-z0-9._-]+)'
-KEY_HEADER_RE='-----BEGIN ([A-Z ]+)?(PRIVATE KEY|CERTIFICATE)-----'
-TOKEN_RE='(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16})'
-DEVICE_RE='(SM-[A-Z][0-9]{3}[A-Za-z0-9]*|adb[[:space:]]+-s[[:space:]]+[A-Za-z0-9.:-]{6,}|ro\.serialno[[:space:]]*[:=][[:space:]]*[A-Za-z0-9]+|IMEI[[:space:]]*[:=][[:space:]]*[0-9]{14,15})'
+# Build sensitive regexes dynamically so this script can be audited without self-matching.
+PATH_RE='(/'"(Users|home)"'/[A-Za-z0-9._-]+|C:\\'"Users"'\\[A-Za-z0-9._-]+)'
+KEY_HEADER_RE='-----''BEGIN ([A-Z ]+)?(PRIVATE KEY|PRIVATE KEY BLOCK|CERTIFICATE)-----'
+TOKEN_RE='((''ghp|gho|ghu|ghs|ghr'')_[A-Za-z0-9]{20,}|''github_pat''_[A-Za-z0-9_]{20,}|''AKIA''[0-9A-Z]{16}|''AIza''[0-9A-Za-z_-]{35})'
+DEVICE_CASE_RE='(''SM''-[A-Z][0-9]{3}[A-Za-z0-9]*|adb[[:space:]]+-s[[:space:]]+[A-Za-z0-9.:-]{6,})'
+DEVICE_ICASE_RE='(ro\.(boot\.)?serialno[[:space:]]*[:=][[:space:]]*[A-Za-z0-9]+|''imei''[[:space:]]*[:=][[:space:]]*[0-9]{14,15})'
 
-FORBIDDEN_FILE_RE='(^|/)(local\.properties|keystore\.properties|signing\.properties|google-services\.json|\.env(\..*)?|adbkey(\.pub)?|dump[^/]*\.txt|dexopt[^/]*\.txt|logcat[^/]*\.txt|device[^/]*\.txt|bugreport[^/]*\.zip)$|\.(jks|keystore|p12|pfx|pem|pk8|der|key|apk|aab|apks|log)$'
+# Case-insensitive forbidden filename / path patterns (aligned with .gitignore).
+FORBIDDEN_FILE_RE='(^|/)(local\.properties|keystore\.properties|signing\.properties|google-services\.json|\.env(\..*)?|adbkey(\.pub)?|dump[^/]*\.txt|dexopt[^/]*\.txt|logcat[^/]*\.txt|device[^/]*\.txt|bugreport[^/]*\.zip)$|(^|/)secrets/|\.(jks|keystore|p12|pfx|pem|pk8|der|crt|key|apk|aab|apks|log|hprof)$'
 
-is_self_or_binary() {
-  local path="$1"
-  case "$path" in
-    scripts/privacy-check.sh|gradle/wrapper/gradle-wrapper.jar|*.png|*.jpg|*.jpeg|*.webp|*.ico|*.jar)
+is_known_binary_ext() {
+  local lower_path
+  lower_path="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+  case "$lower_path" in
+    gradle/wrapper/gradle-wrapper.jar|*.png|*.jpg|*.jpeg|*.webp|*.ico|*.jar|*.gif|*.ttf|*.otf|*.woff|*.woff2)
       return 0
       ;;
   esac
   return 1
 }
 
-check_filenames() {
-  local files="$1"
-  local violations=""
-  while IFS= read -r f; do
-    [ -z "$f" ] && continue
-    if printf '%s\n' "$f" | grep -Eq "$FORBIDDEN_FILE_RE"; then
-      violations="${violations}  - ${f}\n"
-    fi
-  done <<< "$files"
+is_text_file() {
+  local filepath="$1"
+  # Empty files have no leaks; -I treats binary (NUL-containing) files as non-matching.
+  [ -s "$filepath" ] && LC_ALL=C grep -Iq -e . -- "$filepath"
+}
 
-  if [ -n "$violations" ]; then
-    fail "Forbidden sensitive, build, or device-specific file(s) detected:"
-    printf "%b" "$violations" >&2
+check_filename() {
+  local f="$1"
+  if printf '%s\n' "$f" | grep -Eiq "$FORBIDDEN_FILE_RE"; then
     return 1
   fi
   return 0
 }
 
-scan_text_content() {
+scan_file_content() {
   local label="$1"
-  local content="$2"
+  local filepath="$2"
   local found=0
 
-  if printf '%s\n' "$content" | grep -En "$PATH_RE" >/dev/null 2>&1; then
+  if ! is_text_file "$filepath"; then
+    return 0
+  fi
+
+  if grep -En -e "$PATH_RE" -- "$filepath" >/dev/null 2>&1; then
     fail "Local filesystem/username path detected in ${label}:"
-    printf '%s\n' "$content" | grep -En "$PATH_RE" >&2
+    grep -En -e "$PATH_RE" -- "$filepath" >&2
     found=1
   fi
 
-  if printf '%s\n' "$content" | grep -En "$KEY_HEADER_RE" >/dev/null 2>&1; then
+  if grep -En -e "$KEY_HEADER_RE" -- "$filepath" >/dev/null 2>&1; then
     fail "Private key or certificate block detected in ${label}:"
-    printf '%s\n' "$content" | grep -En "$KEY_HEADER_RE" >&2
+    grep -En -e "$KEY_HEADER_RE" -- "$filepath" >&2
     found=1
   fi
 
-  if printf '%s\n' "$content" | grep -En "$TOKEN_RE" >/dev/null 2>&1; then
+  if grep -En -e "$TOKEN_RE" -- "$filepath" >/dev/null 2>&1; then
     fail "Potential API token or credential detected in ${label}:"
-    printf '%s\n' "$content" | grep -En "$TOKEN_RE" >&2
+    grep -En -e "$TOKEN_RE" -- "$filepath" >&2
     found=1
   fi
 
-  if printf '%s\n' "$content" | grep -En "$DEVICE_RE" >/dev/null 2>&1; then
-    fail "Potential personal device model/serial/IMEI detected in ${label}:"
-    printf '%s\n' "$content" | grep -En "$DEVICE_RE" >&2
+  if grep -En -e "$DEVICE_CASE_RE" -- "$filepath" >/dev/null 2>&1; then
+    fail "Potential personal device model/serial detected in ${label}:"
+    grep -En -e "$DEVICE_CASE_RE" -- "$filepath" >&2
+    found=1
+  fi
+
+  if grep -Ein -e "$DEVICE_ICASE_RE" -- "$filepath" >/dev/null 2>&1; then
+    fail "Potential personal device serial/IMEI detected in ${label}:"
+    grep -Ein -e "$DEVICE_ICASE_RE" -- "$filepath" >&2
     found=1
   fi
 
   return "$found"
 }
 
-check_staged() {
-  local staged_files
-  staged_files="$(git diff --cached --name-only --diff-filter=ACMR)"
+TEMP_DIR="$(mktemp -d)"
+cleanup() {
+  if [ -n "$TEMP_DIR" ] && [ -d "$TEMP_DIR" ]; then
+    rm -rf "$TEMP_DIR"
+  fi
+}
+trap cleanup EXIT
 
-  if [ -z "$staged_files" ]; then
+make_temp_file() {
+  mktemp "${TEMP_DIR}/tmp.XXXXXX"
+}
+
+check_staged() {
+  local tmp_blob
+  tmp_blob="$(make_temp_file)"
+
+  local any_staged=0
+  local failed=0
+  local forbidden_list=""
+
+  while IFS= read -r -d '' f; do
+    [ -z "$f" ] && continue
+    any_staged=1
+
+    if ! check_filename "$f"; then
+      forbidden_list="${forbidden_list}  - ${f}\n"
+      failed=1
+      continue
+    fi
+
+    if is_known_binary_ext "$f"; then
+      continue
+    fi
+
+    # Scan the exact staged index blob so leading '+' lines and unstaged edits cannot bypass checks.
+    if git show ":$f" > "$tmp_blob" 2>/dev/null; then
+      scan_file_content "staged file (${f})" "$tmp_blob" || failed=1
+    fi
+  done < <(git diff --cached --name-only --diff-filter=ACMR -z)
+
+  if [ "$any_staged" -eq 0 ]; then
     info "No staged files to check."
     return 0
   fi
 
-  local failed=0
-  check_filenames "$staged_files" || failed=1
-
-  while IFS= read -r f; do
-    [ -z "$f" ] && continue
-    if is_self_or_binary "$f"; then
-      continue
-    fi
-    local added_lines
-    added_lines="$(git diff --cached --unified=0 -- "$f" | grep -E '^\+[^+]' | sed 's/^+//' || true)"
-    if [ -n "$added_lines" ]; then
-      scan_text_content "staged changes (${f})" "$added_lines" || failed=1
-    fi
-  done <<< "$staged_files"
+  if [ -n "$forbidden_list" ]; then
+    fail "Forbidden sensitive, build, or device-specific file(s) staged:"
+    printf "%b" "$forbidden_list" >&2
+  fi
 
   if [ "$failed" -ne 0 ]; then
     fail "Pre-commit privacy check FAILED. Remove sensitive/system/device info before committing."
@@ -128,24 +164,30 @@ check_staged() {
 }
 
 check_repo() {
-  local tracked_files
-  tracked_files="$(git ls-files)"
-
   local failed=0
-  check_filenames "$tracked_files" || failed=1
+  local forbidden_list=""
 
-  while IFS= read -r f; do
+  while IFS= read -r -d '' f; do
     [ -z "$f" ] && continue
-    [ ! -f "$f" ] && continue
-    if is_self_or_binary "$f"; then
+
+    if ! check_filename "$f"; then
+      forbidden_list="${forbidden_list}  - ${f}\n"
+      failed=1
       continue
     fi
-    local content
-    content="$(cat "$f")"
-    if [ -n "$content" ]; then
-      scan_text_content "$f" "$content" || failed=1
+
+    [ ! -f "$f" ] && continue
+    if is_known_binary_ext "$f"; then
+      continue
     fi
-  done <<< "$tracked_files"
+
+    scan_file_content "$f" "$f" || failed=1
+  done < <(git ls-files -z)
+
+  if [ -n "$forbidden_list" ]; then
+    fail "Forbidden sensitive, build, or device-specific file(s) tracked in repository:"
+    printf "%b" "$forbidden_list" >&2
+  fi
 
   if [ "$failed" -ne 0 ]; then
     fail "Repository privacy audit FAILED."
@@ -163,11 +205,14 @@ check_commit_msg() {
     return 1
   fi
 
-  # Strip git comments
-  local clean_msg
-  clean_msg="$(grep -v '^#' "$msg_file" || true)"
+  local clean_file
+  clean_file="$(make_temp_file)"
+
+  # Strip git comment lines
+  grep -v -e '^#' -- "$msg_file" > "$clean_file" || true
+
   local subject
-  subject="$(printf '%s\n' "$clean_msg" | awk 'NF {print; exit}')"
+  subject="$(awk 'NF {print; exit}' "$clean_file")"
 
   if [ -z "$subject" ]; then
     fail "Commit message cannot be empty."
@@ -191,11 +236,13 @@ check_commit_msg() {
   fi
 
   # Scan commit message for leaked local paths, tokens, device IDs, or private LAN IPs
-  scan_text_content "commit message" "$clean_msg" || failed=1
+  scan_file_content "commit message" "$clean_file" || failed=1
 
-  local ip_re='(192\.168\.[0-9]{1,3}\.[0-9]{1,3}|10\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|172\.(1[6-9]|2[0-9]|3[0-1])\.[0-9]{1,3}\.[0-9]{1,3})'
-  if printf '%s\n' "$clean_msg" | grep -Eq "$ip_re"; then
-    fail "Private LAN IP address detected in commit message."
+  # Match RFC 1918 LAN IPs only on non-version boundaries (avoids false positives like 110.1.2.3)
+  local ip_re='(^|[^0-9.])(192\.168\.[0-9]{1,3}\.[0-9]{1,3}|10\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|172\.(1[6-9]|2[0-9]|3[0-1])\.[0-9]{1,3}\.[0-9]{1,3})([^0-9.]|$)'
+  if grep -Eq -e "$ip_re" -- "$clean_file"; then
+    fail "Private LAN IP address detected in commit message:"
+    grep -En -e "$ip_re" -- "$clean_file" >&2
     failed=1
   fi
 
@@ -204,6 +251,39 @@ check_commit_msg() {
   fi
 
   info "Commit message passed format and privacy checks."
+  return 0
+}
+
+check_commit_range() {
+  local rev_range="$1"
+  local tmp_msg
+  tmp_msg="$(make_temp_file)"
+
+  local count=0
+  local failed=0
+  local shas
+  shas="$(git rev-list "$rev_range")"
+
+  if [ -z "$shas" ]; then
+    info "No commits in range ${rev_range}."
+    return 0
+  fi
+
+  while IFS= read -r sha; do
+    [ -z "$sha" ] && continue
+    count=$((count + 1))
+    git show -s --format=%B "$sha" > "$tmp_msg"
+    if ! check_commit_msg "$tmp_msg"; then
+      fail "Commit ${sha} failed commit-message validation."
+      failed=1
+    fi
+  done <<< "$shas"
+
+  if [ "$failed" -ne 0 ]; then
+    return 1
+  fi
+
+  info "Validated ${count} commit(s) in range ${rev_range}."
   return 0
 }
 
@@ -221,8 +301,15 @@ case "${1:-}" in
     fi
     check_commit_msg "$2"
     ;;
+  --commit-range)
+    if [ -z "${2:-}" ]; then
+      fail "Missing git revision range."
+      exit 2
+    fi
+    check_commit_range "$2"
+    ;;
   *)
-    printf "Usage: %s [--staged | --repo | --commit-msg <file>]\n" "$0" >&2
+    printf "Usage: %s [--staged | --repo | --commit-msg <file> | --commit-range <rev-range>]\n" "$0" >&2
     exit 2
     ;;
 esac
