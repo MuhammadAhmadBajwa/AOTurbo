@@ -12,15 +12,16 @@ enum class ConnectionState {
 }
 
 enum class FilterTab(val label: String) {
-    UNCOMPILED("Uncompiled"),
-    FAVORITES("Favorites"),
-    ALL_USER("All User"),
+    UNCOMPILED("Needs boost"),
+    OPTIMIZED("Optimized"),
+    FAVORITES("Pinned"),
+    ALL_USER("All apps"),
     SYSTEM("System")
 }
 
 data class MainUiState(
     val connectionState: ConnectionState = ConnectionState.DISCONNECTED,
-    val statusBanner: String = "Disconnected. Enable Wireless Debugging, then Auto-Connect or Pair.",
+    val statusBanner: String = "",
     val isScanning: Boolean = false,
     val isCompiling: Boolean = false,
     val compileCurrentApp: String = "",
@@ -40,6 +41,9 @@ data class MainUiState(
             val base = when (selectedTab) {
                 FilterTab.UNCOMPILED -> apps.filter {
                     it.isUserApp && it.status == CompileStatus.VERIFY && (!protectSensitiveApps || !it.isProtected)
+                }
+                FilterTab.OPTIMIZED -> apps.filter {
+                    it.isUserApp && it.status == CompileStatus.SPEED
                 }
                 FilterTab.FAVORITES -> apps.filter { it.isFavorite }
                 FilterTab.ALL_USER -> apps.filter { it.isUserApp }
@@ -61,4 +65,11 @@ data class MainUiState(
     val speedUserCount: Int get() = apps.count { it.isUserApp && it.status == CompileStatus.SPEED }
     val protectedCount: Int get() = apps.count { it.isUserApp && it.isProtected }
     val favoritesCount: Int get() = apps.count { it.isFavorite }
+    val favoritesNeedingBoostCount: Int
+        get() {
+            val desired = if (compileMode == CompileMode.SPEED) CompileStatus.SPEED else CompileStatus.SPEED_PROFILE
+            return apps.count {
+                it.isFavorite && it.status != desired && (!protectSensitiveApps || !it.isProtected)
+            }
+        }
 }

@@ -120,27 +120,27 @@ class MainViewModel(
             _ui.update {
                 it.copy(
                     connectionState = ConnectionState.CONNECTING,
-                    statusBanner = "Auto-discovering Wireless Debugging (mDNS)..."
+                    statusBanner = "Looking for Wireless debugging on this phone…"
                 )
             }
-            appendLog("Attempting mDNS auto-connect...")
+            appendLog("Attempting local Wireless Debugging auto-connect...")
             val res = adbClient.autoConnectLocal(timeoutMs = 8000L)
             if (res.isSuccess) {
                 appendLog("Connected via Wireless Debugging!")
                 _ui.update {
                     it.copy(
                         connectionState = ConnectionState.CONNECTED,
-                        statusBanner = "Connected! Scanning apps..."
+                        statusBanner = ""
                     )
                 }
                 scanApps()
             } else {
-                val err = res.exceptionOrNull()?.message ?: "Connection failed"
+                val err = res.exceptionOrNull()?.message ?: "Could not connect automatically."
                 appendLog("Auto-connect error: $err")
                 _ui.update {
                     it.copy(
                         connectionState = ConnectionState.DISCONNECTED,
-                        statusBanner = err
+                        statusBanner = "Couldn't find Wireless debugging automatically. Make sure it's turned ON in Step 1, or tap \"Auto-connect didn't find it?\" below."
                     )
                 }
             }
@@ -195,7 +195,7 @@ class MainViewModel(
                 it.copy(
                     connectionState = ConnectionState.DISCONNECTED,
                     isCompiling = false,
-                    statusBanner = "Disconnected. Turn Wireless Debugging OFF when done."
+                    statusBanner = "Disconnected safely. Remember to turn Wireless debugging OFF in Settings."
                 )
             }
         }
