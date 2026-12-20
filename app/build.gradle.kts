@@ -15,12 +15,22 @@ val versionProps = Properties().apply {
 }
 
 val resolvedVersionName = (project.findProperty("appVersionName") as? String)
-    ?.takeIf { it.isNotBlank() }
-    ?: versionProps.getProperty("VERSION_NAME", "1.0.0")
+    ?.trim()
+    ?.takeIf { it.isNotEmpty() }
+    ?: versionProps.getProperty("VERSION_NAME", "1.0.0").trim()
 
-val resolvedVersionCode = (project.findProperty("appVersionCode") as? String)
-    ?.toIntOrNull()
-    ?: versionProps.getProperty("VERSION_CODE", "1").toInt()
+val cliVersionCodeProp = (project.findProperty("appVersionCode") as? String)?.trim()
+val resolvedVersionCode = if (!cliVersionCodeProp.isNullOrEmpty()) {
+    cliVersionCodeProp.toIntOrNull()
+        ?: error("Invalid -PappVersionCode value '$cliVersionCodeProp': must be a positive integer.")
+} else {
+    val rawCode = versionProps.getProperty("VERSION_CODE", "1").trim()
+    rawCode.toIntOrNull()
+        ?: error("Invalid VERSION_CODE '$rawCode' in version.properties: must be a positive integer.")
+}
+require(resolvedVersionCode > 0) {
+    "versionCode must be a positive integer, got $resolvedVersionCode."
+}
 
 val keystoreProps = Properties().apply {
     val keystoreFile = rootProject.file("keystore.properties")
@@ -29,27 +39,40 @@ val keystoreProps = Properties().apply {
     }
 }
 
-val releaseStoreFilePath = System.getenv("RELEASE_STORE_FILE")
-    ?: keystoreProps.getProperty("storeFile")
-val releaseStorePassword = System.getenv("RELEASE_STORE_PASSWORD")
-    ?: keystoreProps.getProperty("storePassword")
-val releaseKeyAlias = System.getenv("RELEASE_KEY_ALIAS")
-    ?: keystoreProps.getProperty("keyAlias")
-val releaseKeyPassword = System.getenv("RELEASE_KEY_PASSWORD")
-    ?: keystoreProps.getProperty("keyPassword")
+fun resolveSigningValue(envKey: String, propKey: String): String? =
+    System.getenv(envKey)?.trim()?.takeIf { it.isNotEmpty() }
+        ?: keystoreProps.getProperty(propKey)?.trim()?.takeIf { it.isNotEmpty() }
+
+val releaseStoreFilePath = resolveSigningValue("RELEASE_STORE_FILE", "storeFile")
+val releaseStorePassword = resolveSigningValue("RELEASE_STORE_PASSWORD", "storePassword")
+val releaseKeyAlias = resolveSigningValue("RELEASE_KEY_ALIAS", "keyAlias")
+val releaseKeyPassword = resolveSigningValue("RELEASE_KEY_PASSWORD", "keyPassword")
 
 val releaseStoreFile = releaseStoreFilePath
-    ?.takeIf { it.isNotBlank() }
     ?.let { path ->
         val candidate = file(path)
         if (candidate.isFile) candidate else rootProject.file(path)
     }
     ?.takeIf { it.isFile }
 
+val anySigningInputProvided = listOf(
+    releaseStoreFilePath,
+    releaseStorePassword,
+    releaseKeyAlias,
+    releaseKeyPassword
+).any { !it.isNullOrEmpty() }
+
 val hasReleaseSigning = releaseStoreFile != null &&
-    !releaseStorePassword.isNullOrBlank() &&
-    !releaseKeyAlias.isNullOrBlank() &&
-    !releaseKeyPassword.isNullOrBlank()
+    !releaseStorePassword.isNullOrEmpty() &&
+    !releaseKeyAlias.isNullOrEmpty() &&
+    !releaseKeyPassword.isNullOrEmpty()
+
+if (anySigningInputProvided && !hasReleaseSigning) {
+    logger.warn(
+        "AOTurbo: Partial release signing configuration detected or keystore file not found; " +
+            "release build will be UNSIGNED."
+    )
+}
 
 android {
     namespace = "com.aoturbo.app"

@@ -22,9 +22,23 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          fetch-tags: true
 
       - name: Run repository privacy & secret check
         run: ./scripts/privacy-check.sh --repo
+
+      - name: Validate pushed commit messages
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          ZERO_SHA="0000000000000000000000000000000000000000"
+          if [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "$ZERO_SHA" ] && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+            ./scripts/privacy-check.sh --commit-range "${BEFORE_SHA}..${HEAD_SHA}"
+          else
+            ./scripts/privacy-check.sh --commit-range "${HEAD_SHA}"
+          fi
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -45,13 +59,16 @@ jobs:
           BASE_VERSION="$(grep -E '^VERSION_NAME=' version.properties | cut -d'=' -f2- | tr -d '[:space:]')"
           BASE_CODE="$(grep -E '^VERSION_CODE=' version.properties | cut -d'=' -f2- | tr -d '[:space:]')"
 
-          if [ -z "$BASE_VERSION" ] || [ -z "$BASE_CODE" ]; then
+          if [ -z "$BASE_VERSION" ] || ! [[ "$BASE_CODE" =~ ^[1-9][0-9]*$ ]]; then
             echo "::error::Invalid or missing VERSION_NAME / VERSION_CODE in version.properties"
             exit 1
           fi
 
           if git rev-parse -q --verify "refs/tags/v${BASE_VERSION}" >/dev/null 2>&1; then
             RELEASE_VERSION="${BASE_VERSION}-build.${GITHUB_RUN_NUMBER}"
+            if git rev-parse -q --verify "refs/tags/v${RELEASE_VERSION}" >/dev/null 2>&1; then
+              RELEASE_VERSION="${RELEASE_VERSION}.${GITHUB_RUN_ATTEMPT}"
+            fi
             RELEASE_TAG="v${RELEASE_VERSION}"
             IS_PRERELEASE="true"
             echo "::warning::Tag v${BASE_VERSION} already exists. Publishing pre-release ${RELEASE_TAG}. Bump version.properties for the next stable release."
@@ -77,17 +94,30 @@ jobs:
           KEY_PASS: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          if [ -n "$KEYSTORE_B64" ] && [ -n "$STORE_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ]; then
+          SET_COUNT=0
+          [ -n "$KEYSTORE_B64" ] && SET_COUNT=$((SET_COUNT + 1))
+          [ -n "$STORE_PASS" ] && SET_COUNT=$((SET_COUNT + 1))
+          [ -n "$KEY_ALIAS" ] && SET_COUNT=$((SET_COUNT + 1))
+          [ -n "$KEY_PASS" ] && SET_COUNT=$((SET_COUNT + 1))
+
+          if [ "$SET_COUNT" -eq 4 ]; then
             STORE_PATH="${RUNNER_TEMP}/release.jks"
-            printf '%s' "$KEYSTORE_B64" | tr -d '\n\r ' | base64 --decode > "$STORE_PATH"
+            printf '%s' "$KEYSTORE_B64" | tr -d '[:space:]' | base64 --decode > "$STORE_PATH"
+            if [ ! -s "$STORE_PATH" ]; then
+              echo "::error::Decoded RELEASE_KEYSTORE_BASE64 produced an empty keystore file."
+              exit 1
+            fi
             chmod 600 "$STORE_PATH"
             echo "signed=true" >> "$GITHUB_OUTPUT"
             echo "store_file=${STORE_PATH}" >> "$GITHUB_OUTPUT"
             echo "Release signing enabled."
-          else
+          elif [ "$SET_COUNT" -eq 0 ]; then
             echo "signed=false" >> "$GITHUB_OUTPUT"
             echo "store_file=" >> "$GITHUB_OUTPUT"
             echo "::warning::Release signing secrets are not configured. Publishing unsigned release artifacts until secrets are added."
+          else
+            echo "::error::Partial release signing secrets configured (${SET_COUNT}/4). Set all four secrets (RELEASE_KEYSTORE_BASE64, RELEASE_STORE_PASSWORD, RELEASE_KEY_ALIAS, RELEASE_KEY_PASSWORD) or unset all four."
+            exit 1
           fi
 
       - name: Build Android App Bundle (AAB)
@@ -147,6 +177,10 @@ jobs:
             [ -f "$apk" ] || continue
             base="$(basename "$apk")"
             abi="$(printf '%s' "$base" | sed -E 's/^app-(.+)-release(-unsigned)?\.apk$/\1/')"
+            if [ -z "$abi" ] || [ "$abi" = "$base" ]; then
+              echo "::error::Unexpected release APK filename: ${base}"
+              exit 1
+            fi
             cp "$apk" "release-dist/AOTurbo-${VERSION}-${abi}${SUFFIX}.apk"
             APK_COUNT=$((APK_COUNT + 1))
           done

@@ -8,7 +8,8 @@ updates:
       day: monday
     open-pull-requests-limit: 5
     commit-message:
-      prefix: build(deps)
+      prefix: build
+      include: scope
     labels:
       - dependencies
       - gradle
@@ -21,7 +22,8 @@ updates:
       day: monday
     open-pull-requests-limit: 5
     commit-message:
-      prefix: ci(deps)
+      prefix: ci
+      include: scope
     labels:
       - dependencies
       - ci
