@@ -49,7 +49,11 @@ class DexOptRepository(
                 versionName = pkgInfo?.versionName.orEmpty(),
                 lastUpdateTimeMs = pkgInfo?.lastUpdateTime ?: 0L,
                 isUserApp = isUser,
-                isProtected = ProtectedAppPolicy.isProtected(entry.packageName, customProtected),
+                isProtected = ProtectedAppPolicy.isProtected(
+                    packageName = entry.packageName,
+                    appName = label,
+                    customProtected = customProtected
+                ),
                 isFavorite = entry.packageName in favorites,
                 status = entry.status,
                 rawStatus = entry.rawStatus,
