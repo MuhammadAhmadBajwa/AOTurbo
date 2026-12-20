@@ -18,6 +18,7 @@
 *.apk
 *.apks
 *.aab
+release-dist/
 
 # Signing keystores, certificates, ADB keys & secrets (never commit)
 *.jks
