@@ -233,7 +233,8 @@ fun AOTurboScreen(vm: MainViewModel) {
                     state = state,
                     onBoostAllUncompiled = vm::compileAllUncompiled,
                     onBoostFavorites = vm::compileFavorites,
-                    onCancelCompilation = vm::cancelCompilation
+                    onCancelCompilation = vm::cancelCompilation,
+                    onSelectTab = vm::setTab
                 )
 
                 Spacer(Modifier.height(14.dp))
@@ -248,6 +249,7 @@ fun AOTurboScreen(vm: MainViewModel) {
                     FilterTab.entries.forEach { tab ->
                         val count = when (tab) {
                             FilterTab.UNCOMPILED -> state.uncompiledUserCount
+                            FilterTab.OPTIMIZED -> state.speedUserCount
                             FilterTab.FAVORITES -> state.favoritesCount
                             FilterTab.ALL_USER -> state.userAppsCount
                             FilterTab.SYSTEM -> state.apps.count { !it.isUserApp }
@@ -306,6 +308,7 @@ fun AOTurboScreen(vm: MainViewModel) {
                             Text(
                                 text = when (state.selectedTab) {
                                     FilterTab.UNCOMPILED -> "All caught up"
+                                    FilterTab.OPTIMIZED -> "No optimized apps yet"
                                     FilterTab.FAVORITES -> "No pinned apps yet"
                                     else -> "No matching apps"
                                 },
@@ -314,6 +317,7 @@ fun AOTurboScreen(vm: MainViewModel) {
                             Text(
                                 text = when (state.selectedTab) {
                                     FilterTab.UNCOMPILED -> "Every eligible app is already optimized."
+                                    FilterTab.OPTIMIZED -> "Boost an app and it will appear here."
                                     FilterTab.FAVORITES -> "Tap the star on any app to keep it here."
                                     else -> "Try a different search or filter."
                                 },

@@ -13,6 +13,7 @@ enum class ConnectionState {
 
 enum class FilterTab(val label: String) {
     UNCOMPILED("Needs boost"),
+    OPTIMIZED("Optimized"),
     FAVORITES("Pinned"),
     ALL_USER("All apps"),
     SYSTEM("System")
@@ -40,6 +41,9 @@ data class MainUiState(
             val base = when (selectedTab) {
                 FilterTab.UNCOMPILED -> apps.filter {
                     it.isUserApp && it.status == CompileStatus.VERIFY && (!protectSensitiveApps || !it.isProtected)
+                }
+                FilterTab.OPTIMIZED -> apps.filter {
+                    it.isUserApp && it.status == CompileStatus.SPEED
                 }
                 FilterTab.FAVORITES -> apps.filter { it.isFavorite }
                 FilterTab.ALL_USER -> apps.filter { it.isUserApp }

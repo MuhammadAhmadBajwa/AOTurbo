@@ -2,6 +2,7 @@ package com.aoturbo.app.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,6 +42,7 @@ fun OptimizationHeroCard(
     onBoostAllUncompiled: () -> Unit,
     onBoostFavorites: () -> Unit,
     onCancelCompilation: () -> Unit,
+    onSelectTab: (FilterTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val extraColors = LocalAOTurboColors.current
@@ -139,9 +141,21 @@ fun OptimizationHeroCard(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        LegendDot(color = extraColors.optimized, label = "${state.speedUserCount} optimized")
-                        LegendDot(color = extraColors.partial, label = "${state.profileUserCount} partial")
-                        LegendDot(color = extraColors.needsBoost, label = "${state.uncompiledUserCount} needs boost")
+                        LegendDot(
+                            color = extraColors.optimized,
+                            label = "${state.speedUserCount} optimized",
+                            onClick = { onSelectTab(FilterTab.OPTIMIZED) }
+                        )
+                        LegendDot(
+                            color = extraColors.partial,
+                            label = "${state.profileUserCount} partial",
+                            onClick = { onSelectTab(FilterTab.ALL_USER) }
+                        )
+                        LegendDot(
+                            color = extraColors.needsBoost,
+                            label = "${state.uncompiledUserCount} needs boost",
+                            onClick = { onSelectTab(FilterTab.UNCOMPILED) }
+                        )
                     }
 
                     // Primary contextual CTA
@@ -223,8 +237,14 @@ private fun SegmentedHealthBar(
 }
 
 @Composable
-private fun LegendDot(color: Color, label: String) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
+private fun LegendDot(color: Color, label: String, onClick: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 2.dp, horizontal = 2.dp)
+    ) {
         Box(
             modifier = Modifier
                 .size(7.dp)
