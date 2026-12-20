@@ -1,45 +1,44 @@
 package com.aoturbo.app.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.aoturbo.app.R
 import com.aoturbo.app.domain.model.AppDexInfo
 import com.aoturbo.app.domain.model.CompileMode
 import com.aoturbo.app.domain.model.CompileStatus
-import com.aoturbo.app.ui.theme.FavoriteGold
-import com.aoturbo.app.ui.theme.ShieldBlue
-import com.aoturbo.app.ui.theme.StatusProfileAmber
-import com.aoturbo.app.ui.theme.StatusQuickenOrange
-import com.aoturbo.app.ui.theme.StatusSpeedGreen
-import com.aoturbo.app.ui.theme.StatusUnknownSlate
-import com.aoturbo.app.ui.theme.StatusVerifyRed
+import com.aoturbo.app.ui.theme.LocalAOTurboColors
+import com.aoturbo.app.ui.theme.SemanticStarGold
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -51,124 +50,154 @@ fun AppDexRow(
     isConnected: Boolean,
     isCompiling: Boolean,
     protectSensitiveApps: Boolean,
+    onRowClick: () -> Unit,
     onToggleFavorite: () -> Unit,
     onCompile: () -> Unit
 ) {
-    val badgeColor = when (app.status) {
-        CompileStatus.VERIFY -> StatusVerifyRed
-        CompileStatus.QUICKEN -> StatusQuickenOrange
-        CompileStatus.SPEED_PROFILE -> StatusProfileAmber
-        CompileStatus.SPEED -> StatusSpeedGreen
-        else -> StatusUnknownSlate
-    }
-
-    val updatedText = remember(app.lastUpdateTimeMs) {
-        if (app.lastUpdateTimeMs <= 0L) "" else {
-            val fmt = SimpleDateFormat("MMM dd, HH:mm", Locale.US)
-            "Updated: ${fmt.format(Date(app.lastUpdateTimeMs))}"
-        }
-    }
-
+    val extraColors = LocalAOTurboColors.current
     val locked = protectSensitiveApps && app.isProtected
     val alreadyOptimal = when (targetMode) {
         CompileMode.SPEED -> app.status == CompileStatus.SPEED
         CompileMode.SPEED_PROFILE -> app.status == CompileStatus.SPEED || app.status == CompileStatus.SPEED_PROFILE
     }
 
-    Card(modifier = Modifier.fillMaxWidth()) {
+    val statusDotColor = when {
+        locked -> extraColors.shield
+        app.status == CompileStatus.SPEED -> extraColors.optimized
+        app.status == CompileStatus.SPEED_PROFILE || app.status == CompileStatus.QUICKEN -> extraColors.partial
+        app.status == CompileStatus.VERIFY -> extraColors.needsBoost
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    val friendlyStatus = when {
+        locked -> "Protected"
+        app.status == CompileStatus.SPEED -> "Optimized"
+        app.status == CompileStatus.SPEED_PROFILE -> "Partially optimized"
+        app.status == CompileStatus.QUICKEN -> "Lightly optimized"
+        app.status == CompileStatus.VERIFY -> "Needs boost"
+        else -> "System managed"
+    }
+
+    val updatedShort = remember(app.lastUpdateTimeMs) {
+        if (app.lastUpdateTimeMs <= 0L) "" else {
+            SimpleDateFormat("MMM d", Locale.US).format(Date(app.lastUpdateTimeMs))
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, extraColors.border),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onRowClick)
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onToggleFavorite) {
-                Icon(
-                    imageVector = Icons.Filled.Star,
-                    contentDescription = stringResource(R.string.cd_toggle_favorite),
-                    tint = if (app.isFavorite) FavoriteGold else Color.Gray.copy(alpha = 0.35f)
-                )
-            }
+            AppIcon(
+                packageName = app.packageName,
+                appName = app.appName,
+                size = 40.dp
+            )
 
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = app.appName,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 14.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    if (app.isProtected) {
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = "SHIELDED",
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = ShieldBlue,
-                            modifier = Modifier
-                                .background(ShieldBlue.copy(alpha = 0.16f), RoundedCornerShape(4.dp))
-                                .padding(horizontal = 4.dp, vertical = 1.dp)
-                        )
-                    }
-                }
+            Spacer(Modifier.width(12.dp))
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
                 Text(
-                    text = app.packageName,
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = app.appName,
+                    style = MaterialTheme.typography.titleSmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Text(
-                        text = app.rawStatus,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = badgeColor,
+                    Box(
                         modifier = Modifier
-                            .background(badgeColor.copy(alpha = 0.16f), RoundedCornerShape(4.dp))
-                            .padding(horizontal = 6.dp, vertical = 1.dp)
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(statusDotColor)
                     )
-                    if (updatedText.isNotEmpty()) {
-                        Text(
-                            text = updatedText,
-                            fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    val subtitle = if (updatedShort.isNotEmpty()) {
+                        "$friendlyStatus • $updatedShort"
+                    } else {
+                        friendlyStatus
                     }
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
 
-            Spacer(Modifier.width(6.dp))
+            IconButton(
+                onClick = onToggleFavorite,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Star,
+                    contentDescription = stringResource(R.string.cd_toggle_favorite),
+                    tint = if (app.isFavorite) SemanticStarGold
+                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            Spacer(Modifier.width(4.dp))
 
             when {
                 locked -> {
-                    Button(
-                        onClick = onCompile,
-                        enabled = false,
-                        colors = ButtonDefaults.buttonColors(containerColor = Color.DarkGray)
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(extraColors.shield.copy(alpha = 0.12f))
                     ) {
-                        Text("Locked", fontSize = 12.sp)
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = stringResource(R.string.cd_protection_shield),
+                            tint = extraColors.shield,
+                            modifier = Modifier.size(16.dp)
+                        )
                     }
                 }
                 alreadyOptimal -> {
-                    OutlinedButton(
-                        onClick = onCompile,
-                        enabled = isConnected && !isCompiling
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(extraColors.optimized.copy(alpha = 0.12f))
                     ) {
-                        Text("✓ Re-compile", fontSize = 11.sp, color = StatusSpeedGreen)
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = "Optimized",
+                            tint = extraColors.optimized,
+                            modifier = Modifier.size(17.dp)
+                        )
                     }
                 }
                 else -> {
-                    Button(
+                    FilledTonalButton(
                         onClick = onCompile,
-                        enabled = isConnected && !isCompiling
+                        enabled = isConnected && !isCompiling,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                     ) {
-                        Text("Compile", fontSize = 12.sp)
+                        Text("Boost", style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }
