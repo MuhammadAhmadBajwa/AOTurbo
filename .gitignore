@@ -1,16 +1,56 @@
-# Gradle & Android build outputs
+# Gradle, Kotlin & Android build outputs
 *.iml
 .gradle/
+.kotlin/
 /local.properties
 /.idea/
-.DS_Store
+/.vscode/
 /build/
 /app/build/
 /captures/
 .externalNativeBuild/
 .cxx/
+*.hprof
+*.class
+*.dex
 
-# Signing keystores & secrets (never commit release keys)
+# Built Android packages (never commit compiled binaries)
+*.apk
+*.apks
+*.aab
+
+# Signing keystores, certificates, ADB keys & secrets (never commit)
 *.jks
 *.keystore
+*.p12
+*.pfx
+*.pem
+*.pk8
+*.der
+*.crt
+*.key
 keystore.properties
+signing.properties
+google-services.json
+adbkey
+adbkey.pub
+.env
+.env.*
+secrets/
+
+# Device dumps, logs & local diagnostics (may contain personal device info)
+*.log
+dump*.txt
+dexopt*.txt
+logcat*.txt
+device*.txt
+bugreport*.zip
+
+# OS & editor artifacts
+.DS_Store
+._*
+Thumbs.db
+Desktop.ini
+*.swp
+*.swo
+*~
