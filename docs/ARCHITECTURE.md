@@ -106,7 +106,7 @@ ui/  --->  data/  --->  core/
 - `core/adb/`: Wireless Debugging transport (`AdbClient` interface, `LocalAdbManager` using `libadb-android` + Conscrypt TLSv1.3 + BouncyCastle RSA-2048 X.509 cert, plus Direct-Reply notification pairing helpers).
 - `core/security/`: `ProtectedAppPolicy` evaluating package names, display names, and user-defined custom protected sets.
 - `core/thermal/`: `ThermalMonitor` combining battery temperature and `PowerManager.currentThermalStatus`.
-- **Rule:** Self-contained modules; must not depend on `ui/` or `data/`.
+- **Rule:** Self-contained modules; must not depend on `data/` or Compose/ViewModel code in `ui/` (sole narrow exception: `PairingNotificationHelper` references `MainActivity` for its notification tap launch `PendingIntent`).
 
 ### 3. `data/` (Repositories & Local Persistence)
 - `data/repository/DexOptRepository.kt`: Runs `dumpsys package dexopt` and `cmd package compile` over `AdbClient`, enriches entries with `PackageManager` labels/timestamps, applies `ProtectedAppPolicy`, and validates package names before shell execution.

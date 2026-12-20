@@ -72,7 +72,7 @@ AOTurbo/
 
 ### Strict Dependency Rules
 - `domain/` MUST remain **pure Kotlin** (no `android.*` imports, no `ui/` or `data/` imports) so it stays fast and trivially unit-testable on the JVM.
-- `core/` contains self-contained platform capabilities (`adb`, `thermal`, `security`) and MUST NOT import `ui/` or `data/`.
+- `core/` contains self-contained platform capabilities (`adb`, `thermal`, `security`) and MUST NOT import `data/` or Compose/ViewModel code from `ui/` (only `PairingNotificationHelper` references `MainActivity` to build a notification tap launch `PendingIntent`).
 - `data/` coordinates `core/` and `domain/`, exposing `Result<T>` APIs; MUST NOT import `ui/`.
 - `ui/` observes immutable `StateFlow<MainUiState>` from `MainViewModel` and delegates all side effects through `MainViewModel`. Composables in `ui/components/` must stay stateless (state hoisting).
 - All dependency versions MUST live in `gradle/libs.versions.toml` (never hardcode versions in `app/build.gradle.kts`).
