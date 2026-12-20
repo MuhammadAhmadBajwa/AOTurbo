@@ -1,0 +1,71 @@
+name: Bug Report
+description: Report a reproducible bug or unexpected behavior in AOTurbo.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting a bug!
+        **Privacy Reminder:** Never paste personal device serial numbers, IMEIs, private LAN IP addresses, pairing codes, raw `dumpsys` dumps, or your personal list of installed banking apps. Use redacted/synthetic values instead.
+
+  - type: input
+    id: app_version
+    attributes:
+      label: AOTurbo Version
+      description: Version shown in the GitHub Release or App Info (e.g., v1.0.0)
+      placeholder: "v1.0.0"
+    validations:
+      required: true
+
+  - type: input
+    id: android_version
+    attributes:
+      label: Android Version / API Level
+      description: General Android version only (e.g., Android 14 / API 34). Do not include serial numbers or IMEIs.
+      placeholder: "Android 14 (API 34)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the bug clearly and concisely.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      description: Minimal steps needed to reproduce the issue.
+      placeholder: |
+        1. Enable Wireless Debugging
+        2. Tap Auto-Connect
+        3. Tap Scan
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+      description: What did you expect to happen?
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Sanitized Logs (Optional)
+      description: Redact any IPs, ports, serials, or personal package names before pasting.
+      render: text
+
+  - type: checkboxes
+    id: privacy_confirm
+    attributes:
+      label: Privacy Check
+      options:
+        - label: I have removed all personal, system, and sensitive device/app info from this report.
+          required: true

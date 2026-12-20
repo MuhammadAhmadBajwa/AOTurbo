@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security Vulnerability Report
+    url: https://github.com/advisories
+    about: Please use the repository's Security -> Advisories -> Report a vulnerability flow instead of opening a public issue.
