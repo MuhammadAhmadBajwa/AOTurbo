@@ -1,8 +1,55 @@
+import java.io.FileInputStream
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
 }
+
+val versionProps = Properties().apply {
+    val versionFile = rootProject.file("version.properties")
+    if (versionFile.isFile) {
+        FileInputStream(versionFile).use { load(it) }
+    }
+}
+
+val resolvedVersionName = (project.findProperty("appVersionName") as? String)
+    ?.takeIf { it.isNotBlank() }
+    ?: versionProps.getProperty("VERSION_NAME", "1.0.0")
+
+val resolvedVersionCode = (project.findProperty("appVersionCode") as? String)
+    ?.toIntOrNull()
+    ?: versionProps.getProperty("VERSION_CODE", "1").toInt()
+
+val keystoreProps = Properties().apply {
+    val keystoreFile = rootProject.file("keystore.properties")
+    if (keystoreFile.isFile) {
+        FileInputStream(keystoreFile).use { load(it) }
+    }
+}
+
+val releaseStoreFilePath = System.getenv("RELEASE_STORE_FILE")
+    ?: keystoreProps.getProperty("storeFile")
+val releaseStorePassword = System.getenv("RELEASE_STORE_PASSWORD")
+    ?: keystoreProps.getProperty("storePassword")
+val releaseKeyAlias = System.getenv("RELEASE_KEY_ALIAS")
+    ?: keystoreProps.getProperty("keyAlias")
+val releaseKeyPassword = System.getenv("RELEASE_KEY_PASSWORD")
+    ?: keystoreProps.getProperty("keyPassword")
+
+val releaseStoreFile = releaseStoreFilePath
+    ?.takeIf { it.isNotBlank() }
+    ?.let { path ->
+        val candidate = file(path)
+        if (candidate.isFile) candidate else rootProject.file(path)
+    }
+    ?.takeIf { it.isFile }
+
+val hasReleaseSigning = releaseStoreFile != null &&
+    !releaseStorePassword.isNullOrBlank() &&
+    !releaseKeyAlias.isNullOrBlank() &&
+    !releaseKeyPassword.isNullOrBlank()
 
 android {
     namespace = "com.aoturbo.app"
@@ -12,10 +59,21 @@ android {
         applicationId = "com.aoturbo.app"
         minSdk = 30
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = resolvedVersionCode
+        versionName = resolvedVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    if (hasReleaseSigning) {
+        signingConfigs {
+            create("release") {
+                storeFile = releaseStoreFile
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
     }
 
     // Optional per-ABI split APKs for direct distribution:
@@ -40,11 +98,21 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
         }
+    }
+
+    lint {
+        abortOnError = true
+        warningsAsErrors = false
+        checkReleaseBuilds = true
+        explainIssues = true
     }
 
     compileOptions {
