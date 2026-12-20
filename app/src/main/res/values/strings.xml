@@ -1,17 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">AOTurbo</string>
-    <string name="status_disconnected_default">Disconnected. Enable Wireless Debugging, then Auto-Connect or Pair.</string>
-    <string name="action_auto_connect">Auto-Connect</string>
+
+    <!-- Trust & offline messaging -->
+    <string name="badge_offline_only">100% Offline • Local Only</string>
+    <string name="offline_sheet_title">Offline &amp; Private by Design</string>
+    <string name="offline_sheet_subtitle">AOTurbo has zero internet servers, zero ads, and zero tracking. Everything runs directly on your phone.</string>
+
+    <!-- Connection & setup -->
+    <string name="status_disconnected_default">Follow the 3 quick steps below to optimize your apps safely on-device.</string>
+    <string name="action_connect_phone">Connect to This Phone</string>
+    <string name="action_connecting">Connecting…</string>
     <string name="action_disconnect">Disconnect</string>
-    <string name="action_pair_or_port">Pair / Port</string>
-    <string name="action_hide_pair">Hide Pair</string>
-    <string name="action_pair_via_notification">Pair via Notification (No Split-Screen)</string>
-    <string name="hint_pair_notification">Opens Developer Options and posts a direct-reply notification so you can enter the 6-digit code without leaving the pairing popup.</string>
-    <string name="hint_turn_off_wireless_debugging">Turn Wireless Debugging OFF when finished</string>
-    <string name="search_apps_placeholder">Search app name or package...</string>
-    <string name="cd_scan_apps">Scan apps</string>
-    <string name="cd_developer_options">Developer options</string>
-    <string name="cd_toggle_favorite">Toggle favorite</string>
-    <string name="cd_protection_shield">Protected apps shield</string>
+    <string name="action_open_dev_settings">Open Developer Options</string>
+    <string name="action_pair_via_notification">Start Guided Pairing</string>
+    <string name="hint_turn_off_wireless_debugging">Done optimizing? Turn Wireless debugging OFF in Settings for daily security.</string>
+
+    <!-- Search & controls -->
+    <string name="search_apps_placeholder">Search apps…</string>
+    <string name="settings_sheet_title">Optimization Options</string>
+
+    <!-- Accessibility content descriptions -->
+    <string name="cd_scan_apps">Refresh app status</string>
+    <string name="cd_open_options">Optimization options</string>
+    <string name="cd_offline_info">Offline and privacy guarantee</string>
+    <string name="cd_toggle_favorite">Pin app</string>
+    <string name="cd_protection_shield">Protected banking and security apps</string>
 </resources>

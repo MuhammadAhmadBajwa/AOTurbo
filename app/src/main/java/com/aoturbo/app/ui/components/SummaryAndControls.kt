@@ -1,124 +1,242 @@
 package com.aoturbo.app.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Switch
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.aoturbo.app.R
-import com.aoturbo.app.domain.model.CompileMode
+import com.aoturbo.app.ui.FilterTab
 import com.aoturbo.app.ui.MainUiState
-import com.aoturbo.app.ui.theme.ShieldBlue
-import com.aoturbo.app.ui.theme.StatusProfileAmber
-import com.aoturbo.app.ui.theme.StatusSpeedGreen
-import com.aoturbo.app.ui.theme.StatusVerifyRed
+import com.aoturbo.app.ui.theme.LocalAOTurboColors
+import java.util.Locale
 
 @Composable
-fun SummaryBar(state: MainUiState) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        StatChip("Uncompiled", state.uncompiledUserCount, StatusVerifyRed)
-        StatChip("Profile", state.profileUserCount, StatusProfileAmber)
-        StatChip("Full Speed", state.speedUserCount, StatusSpeedGreen)
-        StatChip("Shielded", state.protectedCount, ShieldBlue)
-    }
-}
-
-@Composable
-private fun StatChip(label: String, value: Int, color: Color) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .background(color.copy(alpha = 0.14f), RoundedCornerShape(8.dp))
-            .padding(horizontal = 10.dp, vertical = 4.dp)
-    ) {
-        Text(value.toString(), fontWeight = FontWeight.Bold, fontSize = 15.sp, color = color)
-        Text(label, fontSize = 10.sp, color = color)
-    }
-}
-
-@Composable
-fun CompileControlsRow(
+fun OptimizationHeroCard(
     state: MainUiState,
-    onModeChange: (CompileMode) -> Unit,
-    onSecondaryChange: (Boolean) -> Unit,
-    onProtectChange: (Boolean) -> Unit,
-    onCompileUncompiled: () -> Unit,
-    onCompileFavorites: () -> Unit
+    onBoostAllUncompiled: () -> Unit,
+    onBoostFavorites: () -> Unit,
+    onCancelCompilation: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Button(
-                onClick = onCompileUncompiled,
-                enabled = !state.isCompiling && state.uncompiledUserCount > 0,
-                modifier = Modifier.weight(1f)
-            ) {
-                Text("Compile Uncompiled (${state.uncompiledUserCount})", fontSize = 12.sp, maxLines = 1)
-            }
-            OutlinedButton(
-                onClick = onCompileFavorites,
-                enabled = !state.isCompiling && state.favoritesCount > 0,
-                modifier = Modifier.weight(1f)
-            ) {
-                Text("Compile Favorites", fontSize = 12.sp, maxLines = 1)
-            }
-        }
+    val extraColors = LocalAOTurboColors.current
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, extraColors.border),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                FilterChip(
-                    selected = state.compileMode == CompileMode.SPEED,
-                    onClick = { onModeChange(CompileMode.SPEED) },
-                    label = { Text("speed", fontSize = 11.sp) }
+            if (state.isCompiling) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Optimizing ${state.compileIndex} of ${state.compileTotal}",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            text = state.compileCurrentApp.ifBlank { "Preparing…" },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    TextButton(onClick = onCancelCompilation) {
+                        Text("Stop", color = extraColors.danger)
+                    }
+                }
+
+                val progress = if (state.compileTotal > 0) {
+                    state.compileIndex.toFloat() / state.compileTotal
+                } else 0f
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(999.dp))
                 )
-                Spacer(Modifier.width(4.dp))
-                FilterChip(
-                    selected = state.compileMode == CompileMode.SPEED_PROFILE,
-                    onClick = { onModeChange(CompileMode.SPEED_PROFILE) },
-                    label = { Text("profile", fontSize = 11.sp) }
+
+                Text(
+                    text = "Phone temperature: ${String.format(Locale.US, "%.1f°C", state.batteryTempC)} • Auto-pauses if warm",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(checked = state.includeSecondaryDex, onCheckedChange = onSecondaryChange)
-                Text("2nd DEX", fontSize = 11.sp)
-                Spacer(Modifier.width(6.dp))
-                Icon(
-                    imageVector = Icons.Default.Lock,
-                    contentDescription = stringResource(R.string.cd_protection_shield),
-                    tint = ShieldBlue
-                )
-                Switch(checked = state.protectSensitiveApps, onCheckedChange = onProtectChange)
+            } else {
+                // Calm health summary headline
+                val headline = when {
+                    state.isScanning -> "Checking your apps…"
+                    state.uncompiledUserCount > 0 -> "${state.uncompiledUserCount} app${if (state.uncompiledUserCount == 1) "" else "s"} can run faster"
+                    state.apps.isNotEmpty() -> "Your apps are optimized"
+                    else -> "Connected locally"
+                }
+
+                val subline = when {
+                    state.isScanning -> "Reading Android's optimization status on this phone."
+                    state.uncompiledUserCount > 0 -> "Recently updated apps run slower until optimized. Tap below to boost them offline."
+                    state.apps.isNotEmpty() -> "All eligible user apps are compiled. You can still boost individual apps anytime."
+                    else -> "Tap refresh to scan installed apps."
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(text = headline, style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        text = subline,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                if (state.isScanning) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(5.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                    )
+                } else if (state.userAppsCount > 0) {
+                    // Clean 3-segment horizontal distribution bar
+                    SegmentedHealthBar(
+                        optimized = state.speedUserCount,
+                        partial = state.profileUserCount,
+                        needsBoost = state.uncompiledUserCount
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        LegendDot(color = extraColors.optimized, label = "${state.speedUserCount} optimized")
+                        LegendDot(color = extraColors.partial, label = "${state.profileUserCount} partial")
+                        LegendDot(color = extraColors.needsBoost, label = "${state.uncompiledUserCount} needs boost")
+                    }
+
+                    // Primary contextual CTA
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (state.uncompiledUserCount > 0) {
+                            Button(
+                                onClick = onBoostAllUncompiled,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                            ) {
+                                Text("Boost ${state.uncompiledUserCount} App${if (state.uncompiledUserCount == 1) "" else "s"}")
+                            }
+                        }
+                        if (state.selectedTab == FilterTab.FAVORITES && state.favoritesNeedingBoostCount > 0) {
+                            OutlinedButton(
+                                onClick = onBoostFavorites,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                            ) {
+                                Text("Boost Pinned (${state.favoritesNeedingBoostCount})")
+                            }
+                        }
+                    }
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun SegmentedHealthBar(
+    optimized: Int,
+    partial: Int,
+    needsBoost: Int
+) {
+    val extraColors = LocalAOTurboColors.current
+    val total = (optimized + partial + needsBoost).coerceAtLeast(1)
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(7.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .background(extraColors.surfaceSubtle),
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        if (optimized > 0) {
+            Box(
+                modifier = Modifier
+                    .weight(optimized.toFloat() / total)
+                    .fillMaxHeight()
+                    .background(extraColors.optimized)
+            )
+        }
+        if (partial > 0) {
+            Box(
+                modifier = Modifier
+                    .weight(partial.toFloat() / total)
+                    .fillMaxHeight()
+                    .background(extraColors.partial)
+            )
+        }
+        if (needsBoost > 0) {
+            Box(
+                modifier = Modifier
+                    .weight(needsBoost.toFloat() / total)
+                    .fillMaxHeight()
+                    .background(extraColors.needsBoost)
+            )
+        }
+    }
+}
+
+@Composable
+private fun LegendDot(color: Color, label: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            modifier = Modifier
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(color)
+        )
+        Spacer(Modifier.width(5.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
