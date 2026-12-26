@@ -8,8 +8,10 @@
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
 
-    <!-- Direct-reply pairing helper notification on Android 13+ -->
+    <!-- Direct-reply pairing helper & foreground batch progress notifications -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
     <!-- Local-only package metadata lookup to display human-readable names & update timestamps -->
     <uses-permission
@@ -38,6 +40,15 @@
         <receiver
             android:name=".core.adb.PairingReplyReceiver"
             android:exported="false" />
+
+        <service
+            android:name=".data.service.OptimizationForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Local on-device ART optimization via Wireless Debugging" />
+        </service>
     </application>
 
 </manifest>
