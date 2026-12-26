@@ -50,8 +50,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aoturbo.app.R
 import com.aoturbo.app.domain.model.AppDexInfo
+import com.aoturbo.app.domain.model.AppPowerInfo
 import com.aoturbo.app.domain.model.CompileMode
 import com.aoturbo.app.domain.model.CompileStatus
+import com.aoturbo.app.domain.model.StandbyBucket
 import com.aoturbo.app.ui.ConnectionState
 import com.aoturbo.app.ui.MainUiState
 import com.aoturbo.app.ui.theme.LocalAOTurboColors
@@ -418,11 +420,17 @@ private fun ModeChoiceCard(
 @Composable
 fun AppDetailSheet(
     app: AppDexInfo,
+    powerInfo: AppPowerInfo?,
+    isPowerLoading: Boolean,
     isConnected: Boolean,
     isCompiling: Boolean,
     protectSensitiveApps: Boolean,
     onToggleFavorite: () -> Unit,
     onCompile: () -> Unit,
+    onSetStandbyBucket: (StandbyBucket) -> Unit,
+    onSetBackgroundRestricted: (Boolean) -> Unit,
+    onSetBackgroundDataBlocked: (Boolean) -> Unit,
+    onResetPower: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val extraColors = LocalAOTurboColors.current
@@ -446,6 +454,7 @@ fun AppDetailSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -478,6 +487,113 @@ fun AppDetailSheet(
                     MetaRow("Last updated", updatedText)
                     if (app.abi.isNotBlank()) MetaRow("Architecture", app.abi)
                     if (app.isProtected) MetaRow("Protection", "Banking / Security Shield")
+                }
+            }
+
+            // Per-App Background Power & Sleep Controls (user apps only, respects Shield!)
+            if (app.isUserApp && isConnected) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = extraColors.surfaceSubtle,
+                    border = BorderStroke(1.dp, extraColors.border),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "Background Power & Sleep",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+
+                        if (locked) {
+                            Text(
+                                text = "Protected by Banking & Security Shield — background power controls are locked to keep alerts and security intact.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = extraColors.shield
+                            )
+                        } else if (isPowerLoading) {
+                            Text(
+                                text = "Loading current power settings…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else if (powerInfo != null) {
+                            val buckets = listOf(
+                                StandbyBucket.ACTIVE,
+                                StandbyBucket.WORKING_SET,
+                                StandbyBucket.RARE,
+                                StandbyBucket.RESTRICTED
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                buckets.forEach { bucket ->
+                                    val selected = powerInfo.standbyBucket == bucket
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                                        border = if (selected) null else BorderStroke(1.dp, extraColors.border),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable { onSetStandbyBucket(bucket) }
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.padding(vertical = 7.dp, horizontal = 2.dp)
+                                        ) {
+                                            Text(
+                                                text = bucket.friendlyLabel,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text("Limit background execution", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                                    Text("Stops background jobs when app is closed", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Switch(
+                                    checked = powerInfo.backgroundRunRestricted,
+                                    onCheckedChange = onSetBackgroundRestricted
+                                )
+                            }
+
+                            if (app.uid >= 10000) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                        Text("Block background mobile data", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                                        Text("Works normally while open; 0 bytes in background", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Switch(
+                                        checked = powerInfo.backgroundDataBlocked,
+                                        onCheckedChange = onSetBackgroundDataBlocked
+                                    )
+                                }
+                            }
+
+                            TextButton(
+                                onClick = onResetPower,
+                                modifier = Modifier.align(Alignment.End)
+                            ) {
+                                Text("Reset to Android default", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
                 }
             }
 

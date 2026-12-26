@@ -33,6 +33,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -41,6 +43,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -69,6 +73,7 @@ import com.aoturbo.app.core.adb.PairingNotificationHelper
 import com.aoturbo.app.domain.model.AppDexInfo
 import com.aoturbo.app.ui.components.AppDetailSheet
 import com.aoturbo.app.ui.components.AppDexRow
+import com.aoturbo.app.ui.components.MaintenanceScreen
 import com.aoturbo.app.ui.components.OfflineTrustSheet
 import com.aoturbo.app.ui.components.OnboardingSetupView
 import com.aoturbo.app.ui.components.OptimizationHeroCard
@@ -186,8 +191,14 @@ fun AOTurboScreen(vm: MainViewModel) {
                 actions = {
                     if (state.connectionState == ConnectionState.CONNECTED) {
                         IconButton(
-                            onClick = vm::scanApps,
-                            enabled = !state.isScanning && !state.isCompiling
+                            onClick = {
+                                if (state.selectedSection == HomeSection.MAINTENANCE) {
+                                    vm.refreshStorageHealth()
+                                } else {
+                                    vm.scanApps()
+                                }
+                            },
+                            enabled = !state.isScanning && !state.isCompiling && !state.isMaintenanceBusy
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Refresh,
@@ -203,6 +214,27 @@ fun AOTurboScreen(vm: MainViewModel) {
                     }
                 }
             )
+        },
+        bottomBar = {
+            if (state.connectionState == ConnectionState.CONNECTED) {
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                    NavigationBarItem(
+                        selected = state.selectedSection == HomeSection.APPS,
+                        onClick = { vm.setSection(HomeSection.APPS) },
+                        icon = { Icon(Icons.Default.List, contentDescription = null) },
+                        label = { Text(HomeSection.APPS.label) }
+                    )
+                    NavigationBarItem(
+                        selected = state.selectedSection == HomeSection.MAINTENANCE,
+                        onClick = {
+                            vm.setSection(HomeSection.MAINTENANCE)
+                            if (state.storageHealth == null) vm.refreshStorageHealth()
+                        },
+                        icon = { Icon(Icons.Default.Build, contentDescription = null) },
+                        label = { Text(HomeSection.MAINTENANCE.label) }
+                    )
+                }
+            }
         }
     ) { padding ->
         if (state.connectionState != ConnectionState.CONNECTED) {
@@ -220,6 +252,14 @@ fun AOTurboScreen(vm: MainViewModel) {
                 onAutoConnect = vm::autoConnect,
                 onManualConnect = { vm.connectManual(manualPort) },
                 onOpenOfflineInfo = { showOfflineSheet = true },
+                modifier = Modifier.padding(padding)
+            )
+        } else if (state.selectedSection == HomeSection.MAINTENANCE) {
+            MaintenanceScreen(
+                state = state,
+                onTrimCaches = vm::trimAppCaches,
+                onRunFsTrim = vm::runFsTrim,
+                onPutUnusedAppsToSleep = vm::putUnusedAppsToSleep,
                 modifier = Modifier.padding(padding)
             )
         } else {
@@ -339,7 +379,14 @@ fun AOTurboScreen(vm: MainViewModel) {
                                 isConnected = true,
                                 isCompiling = state.isCompiling,
                                 protectSensitiveApps = state.protectSensitiveApps,
-                                onRowClick = { selectedAppForDetail = app },
+                                onRowClick = {
+                                    selectedAppForDetail = app
+                                    if (app.isUserApp && !(state.protectSensitiveApps && app.isProtected)) {
+                                        vm.loadAppPowerInfo(app)
+                                    } else {
+                                        vm.clearSelectedAppPower()
+                                    }
+                                },
                                 onToggleFavorite = { vm.toggleFavorite(app.packageName) },
                                 onCompile = { vm.compileSingle(app) }
                             )
@@ -400,12 +447,21 @@ fun AOTurboScreen(vm: MainViewModel) {
         val latest = state.apps.firstOrNull { it.packageName == chosen.packageName } ?: chosen
         AppDetailSheet(
             app = latest,
+            powerInfo = state.selectedAppPower,
+            isPowerLoading = state.isPowerLoading,
             isConnected = state.connectionState == ConnectionState.CONNECTED,
             isCompiling = state.isCompiling,
             protectSensitiveApps = state.protectSensitiveApps,
             onToggleFavorite = { vm.toggleFavorite(latest.packageName) },
             onCompile = { vm.compileSingle(latest) },
-            onDismiss = { selectedAppForDetail = null }
+            onSetStandbyBucket = { bucket -> vm.setAppStandbyBucket(latest, bucket) },
+            onSetBackgroundRestricted = { restricted -> vm.setAppBackgroundRestricted(latest, restricted) },
+            onSetBackgroundDataBlocked = { blocked -> vm.setAppBackgroundDataBlocked(latest, blocked) },
+            onResetPower = { vm.resetAppPower(latest) },
+            onDismiss = {
+                selectedAppForDetail = null
+                vm.clearSelectedAppPower()
+            }
         )
     }
 }

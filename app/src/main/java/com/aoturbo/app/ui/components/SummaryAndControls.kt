@@ -65,7 +65,11 @@ fun OptimizationHeroCard(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Optimizing ${state.compileIndex} of ${state.compileTotal}",
+                            text = if (state.isThermalPaused) {
+                                "Thermal guard — cooling down"
+                            } else {
+                                "Optimizing ${state.compileIndex} of ${state.compileTotal}"
+                            },
                             style = MaterialTheme.typography.titleMedium
                         )
                         Text(

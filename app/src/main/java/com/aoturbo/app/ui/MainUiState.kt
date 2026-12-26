@@ -1,14 +1,21 @@
 package com.aoturbo.app.ui
 
 import com.aoturbo.app.domain.model.AppDexInfo
+import com.aoturbo.app.domain.model.AppPowerInfo
 import com.aoturbo.app.domain.model.CompileMode
 import com.aoturbo.app.domain.model.CompileStatus
+import com.aoturbo.app.domain.model.StorageHealthInfo
 
 enum class ConnectionState {
     DISCONNECTED,
     PAIRING,
     CONNECTING,
     CONNECTED
+}
+
+enum class HomeSection(val label: String) {
+    APPS("Apps"),
+    MAINTENANCE("Maintenance")
 }
 
 enum class FilterTab(val label: String) {
@@ -21,9 +28,11 @@ enum class FilterTab(val label: String) {
 
 data class MainUiState(
     val connectionState: ConnectionState = ConnectionState.DISCONNECTED,
+    val selectedSection: HomeSection = HomeSection.APPS,
     val statusBanner: String = "",
     val isScanning: Boolean = false,
     val isCompiling: Boolean = false,
+    val isThermalPaused: Boolean = false,
     val compileCurrentApp: String = "",
     val compileIndex: Int = 0,
     val compileTotal: Int = 0,
@@ -34,6 +43,11 @@ data class MainUiState(
     val includeSecondaryDex: Boolean = true,
     val protectSensitiveApps: Boolean = true,
     val apps: List<AppDexInfo> = emptyList(),
+    val storageHealth: StorageHealthInfo? = null,
+    val isMaintenanceBusy: Boolean = false,
+    val maintenanceMessage: String = "",
+    val selectedAppPower: AppPowerInfo? = null,
+    val isPowerLoading: Boolean = false,
     val logs: List<String> = emptyList()
 ) {
     val filteredApps: List<AppDexInfo>
@@ -71,5 +85,12 @@ data class MainUiState(
             return apps.count {
                 it.isFavorite && it.status != desired && (!protectSensitiveApps || !it.isProtected)
             }
+        }
+    val awakeSleepCandidates: List<AppDexInfo>
+        get() = apps.filter {
+            it.isUserApp &&
+                !it.isFavorite &&
+                (!protectSensitiveApps || !it.isProtected) &&
+                it.standbyBucket.isAwakeBucket
         }
 }
