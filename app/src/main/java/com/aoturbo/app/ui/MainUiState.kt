@@ -89,8 +89,12 @@ data class MainUiState(
     val awakeSleepCandidates: List<AppDexInfo>
         get() = apps.filter {
             it.isUserApp &&
+                !isSelfPackage(it.packageName) &&
                 !it.isFavorite &&
                 (!protectSensitiveApps || !it.isProtected) &&
                 it.standbyBucket.isAwakeBucket
         }
 }
+
+fun isSelfPackage(packageName: String): Boolean =
+    packageName == "com.aoturbo.app" || packageName.startsWith("com.aoturbo.app.")

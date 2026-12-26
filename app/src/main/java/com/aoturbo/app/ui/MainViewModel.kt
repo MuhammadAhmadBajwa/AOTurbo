@@ -366,7 +366,7 @@ class MainViewModel(
     }
 
     fun loadAppPowerInfo(app: AppDexInfo) {
-        if (_ui.value.connectionState != ConnectionState.CONNECTED) return
+        if (_ui.value.connectionState != ConnectionState.CONNECTED || isSelfPackage(app.packageName)) return
         _ui.update { it.copy(selectedAppPower = null, isPowerLoading = true) }
         viewModelScope.launch {
             val res = maintenanceRepo.readAppPowerInfo(app.packageName, app.uid)
@@ -382,7 +382,7 @@ class MainViewModel(
     fun clearSelectedAppPower() = _ui.update { it.copy(selectedAppPower = null, isPowerLoading = false) }
 
     fun setAppStandbyBucket(app: AppDexInfo, bucket: StandbyBucket) {
-        if (_ui.value.protectSensitiveApps && app.isProtected) return
+        if (isSelfPackage(app.packageName) || (_ui.value.protectSensitiveApps && app.isProtected)) return
         viewModelScope.launch {
             val res = maintenanceRepo.setStandbyBucket(app.packageName, bucket)
             if (res.isSuccess) {
@@ -400,7 +400,7 @@ class MainViewModel(
     }
 
     fun setAppBackgroundRestricted(app: AppDexInfo, restricted: Boolean) {
-        if (_ui.value.protectSensitiveApps && app.isProtected) return
+        if (isSelfPackage(app.packageName) || (_ui.value.protectSensitiveApps && app.isProtected)) return
         viewModelScope.launch {
             val res = maintenanceRepo.setBackgroundExecutionRestricted(app.packageName, restricted)
             if (res.isSuccess) {
@@ -413,7 +413,7 @@ class MainViewModel(
     }
 
     fun setAppBackgroundDataBlocked(app: AppDexInfo, blocked: Boolean) {
-        if ((_ui.value.protectSensitiveApps && app.isProtected) || app.uid < 10000) return
+        if (isSelfPackage(app.packageName) || (_ui.value.protectSensitiveApps && app.isProtected) || app.uid < 10000) return
         viewModelScope.launch {
             val res = maintenanceRepo.setBackgroundDataBlocked(app.uid, blocked)
             if (res.isSuccess) {
@@ -426,7 +426,7 @@ class MainViewModel(
     }
 
     fun resetAppPower(app: AppDexInfo) {
-        if (_ui.value.protectSensitiveApps && app.isProtected) return
+        if (isSelfPackage(app.packageName) || (_ui.value.protectSensitiveApps && app.isProtected)) return
         viewModelScope.launch {
             val res = maintenanceRepo.resetAppPowerToDefault(app.packageName, app.uid)
             if (res.isSuccess) {

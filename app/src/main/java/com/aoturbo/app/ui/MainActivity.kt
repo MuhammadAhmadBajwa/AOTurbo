@@ -381,7 +381,7 @@ fun AOTurboScreen(vm: MainViewModel) {
                                 protectSensitiveApps = state.protectSensitiveApps,
                                 onRowClick = {
                                     selectedAppForDetail = app
-                                    if (app.isUserApp && !(state.protectSensitiveApps && app.isProtected)) {
+                                    if (app.isUserApp && !isSelfPackage(app.packageName) && !(state.protectSensitiveApps && app.isProtected)) {
                                         vm.loadAppPowerInfo(app)
                                     } else {
                                         vm.clearSelectedAppPower()

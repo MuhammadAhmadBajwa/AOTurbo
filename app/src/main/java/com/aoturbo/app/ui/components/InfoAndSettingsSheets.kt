@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -56,6 +57,7 @@ import com.aoturbo.app.domain.model.CompileStatus
 import com.aoturbo.app.domain.model.StandbyBucket
 import com.aoturbo.app.ui.ConnectionState
 import com.aoturbo.app.ui.MainUiState
+import com.aoturbo.app.ui.isSelfPackage
 import com.aoturbo.app.ui.theme.LocalAOTurboColors
 import com.aoturbo.app.ui.theme.SemanticStarGold
 import com.aoturbo.app.ui.theme.TerminalInk
@@ -78,6 +80,7 @@ fun OfflineTrustSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -192,6 +195,7 @@ fun OptimizationOptionsSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -259,7 +263,11 @@ fun OptimizationOptionsSheet(
                         style = MaterialTheme.typography.titleSmall
                     )
                     Text(
-                        text = "Automatically skips ${state.protectedCount} banking, wallet, authenticator, and security apps.",
+                        text = if (state.protectedCount > 0) {
+                            "Automatically skips ${state.protectedCount} detected banking, wallet, authenticator, and security apps."
+                        } else {
+                            "Automatically skips banking, wallet, authenticator, and security apps."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -455,6 +463,7 @@ fun AppDetailSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -505,7 +514,14 @@ fun AppDetailSheet(
                             fontWeight = FontWeight.SemiBold
                         )
 
-                        if (locked) {
+                        val isSelf = isSelfPackage(app.packageName)
+                        if (isSelf) {
+                            Text(
+                                text = "AOTurbo stays unrestricted so background optimization and Wireless Debugging can finish safely.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else if (locked) {
                             Text(
                                 text = "Protected by Banking & Security Shield — background power controls are locked to keep alerts and security intact.",
                                 style = MaterialTheme.typography.bodySmall,
