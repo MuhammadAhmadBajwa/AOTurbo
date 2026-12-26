@@ -1,6 +1,7 @@
 package com.aoturbo.app.data.repository
 
 import com.aoturbo.app.core.adb.AdbClient
+import com.aoturbo.app.core.security.PackageNameValidator
 import com.aoturbo.app.domain.model.AppPowerInfo
 import com.aoturbo.app.domain.model.CacheTrimResult
 import com.aoturbo.app.domain.model.StandbyBucket
@@ -69,7 +70,7 @@ class MaintenanceRepository(
     }
 
     suspend fun readAppPowerInfo(packageName: String, uid: Int): Result<AppPowerInfo> {
-        if (!PACKAGE_NAME_REGEX.matches(packageName)) {
+        if (!PackageNameValidator.isValid(packageName)) {
             return Result.failure(IllegalArgumentException("Invalid package name"))
         }
 
@@ -98,7 +99,7 @@ class MaintenanceRepository(
     }
 
     suspend fun setStandbyBucket(packageName: String, bucket: StandbyBucket): Result<Unit> {
-        if (!PACKAGE_NAME_REGEX.matches(packageName)) {
+        if (!PackageNameValidator.isValid(packageName)) {
             return Result.failure(IllegalArgumentException("Invalid package name"))
         }
         val target = when (bucket) {
@@ -113,7 +114,7 @@ class MaintenanceRepository(
     }
 
     suspend fun setBackgroundExecutionRestricted(packageName: String, restricted: Boolean): Result<Unit> {
-        if (!PACKAGE_NAME_REGEX.matches(packageName)) {
+        if (!PackageNameValidator.isValid(packageName)) {
             return Result.failure(IllegalArgumentException("Invalid package name"))
         }
         val mode = if (restricted) "ignore" else "allow"
@@ -131,7 +132,7 @@ class MaintenanceRepository(
     }
 
     suspend fun resetAppPowerToDefault(packageName: String, uid: Int): Result<Unit> {
-        if (!PACKAGE_NAME_REGEX.matches(packageName)) {
+        if (!PackageNameValidator.isValid(packageName)) {
             return Result.failure(IllegalArgumentException("Invalid package name"))
         }
         adbClient.runShell("am set-standby-bucket $packageName working_set")
@@ -141,9 +142,5 @@ class MaintenanceRepository(
             adbClient.runShell("cmd netpolicy remove restrict-background-blacklist $uid")
         }
         return Result.success(Unit)
-    }
-
-    companion object {
-        private val PACKAGE_NAME_REGEX = Regex("""^[a-zA-Z0-9._-]+$""")
     }
 }

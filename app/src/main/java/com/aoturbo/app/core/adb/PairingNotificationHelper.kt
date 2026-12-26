@@ -11,6 +11,7 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
+import com.aoturbo.app.core.security.LocalNetworkGuard
 import com.aoturbo.app.ui.MainActivity
 
 /**
@@ -92,7 +93,8 @@ object PairingNotificationHelper {
                             val port = info.port
                             @Suppress("DEPRECATION")
                             val host = info.host?.hostAddress
-                            if (port in 1..65535) {
+                            // Ignore mDNS pairing advertisements from any other device on the Wi-Fi LAN
+                            if (port in 1..65535 && LocalNetworkGuard.isLocalDeviceHost(host)) {
                                 discoveredPort = port
                                 discoveredHost = host
                                 showInputNotification(
@@ -144,6 +146,7 @@ object PairingNotificationHelper {
 
         val replyIntent = Intent(context, PairingReplyReceiver::class.java).apply {
             action = ACTION_REPLY
+            setPackage(context.packageName)
         }
         val replyFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
@@ -160,6 +163,7 @@ object PairingNotificationHelper {
 
         val cancelIntent = Intent(context, PairingReplyReceiver::class.java).apply {
             action = ACTION_CANCEL
+            setPackage(context.packageName)
         }
         val cancelPendingIntent = PendingIntent.getBroadcast(
             context,
@@ -174,6 +178,7 @@ object PairingNotificationHelper {
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
             .setOngoing(true)
             .addAction(replyAction)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Cancel", cancelPendingIntent)
@@ -186,6 +191,7 @@ object PairingNotificationHelper {
     fun showResultNotification(context: Context, success: Boolean, message: String) {
         ensureChannel(context)
         val openIntent = Intent(context, MainActivity::class.java).apply {
+            setPackage(context.packageName)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         val openPending = PendingIntent.getActivity(
@@ -204,6 +210,7 @@ object PairingNotificationHelper {
             .setContentText(message)
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setAutoCancel(true)
             .setContentIntent(openPending)
             .build()

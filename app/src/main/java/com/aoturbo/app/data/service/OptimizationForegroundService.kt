@@ -82,6 +82,7 @@ class OptimizationForegroundService : Service() {
 
     private fun buildNotification(state: BatchCompileProgress): Notification {
         val openIntent = Intent(this, MainActivity::class.java).apply {
+            setPackage(packageName)
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         val openPending = PendingIntent.getActivity(
@@ -92,6 +93,7 @@ class OptimizationForegroundService : Service() {
         )
 
         val cancelIntent = Intent(this, OptimizationForegroundService::class.java).apply {
+            setPackage(packageName)
             action = ACTION_CANCEL_BATCH
         }
         val cancelPending = PendingIntent.getService(
@@ -123,6 +125,7 @@ class OptimizationForegroundService : Service() {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setProgress(state.totalCount.coerceAtLeast(1), state.currentIndex, state.totalCount == 0)
             .setContentIntent(openPending)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", cancelPending)
@@ -131,6 +134,7 @@ class OptimizationForegroundService : Service() {
 
     private fun buildCompletedNotification(state: BatchCompileProgress): Notification {
         val openIntent = Intent(this, MainActivity::class.java).apply {
+            setPackage(packageName)
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         val openPending = PendingIntent.getActivity(
@@ -144,6 +148,7 @@ class OptimizationForegroundService : Service() {
             .setSmallIcon(android.R.drawable.checkbox_on_background)
             .setContentTitle("AOTurbo Finished")
             .setContentText(state.statusText.ifBlank { "Optimization complete." })
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setAutoCancel(true)
             .setContentIntent(openPending)
             .build()

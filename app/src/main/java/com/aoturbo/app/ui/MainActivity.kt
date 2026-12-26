@@ -33,8 +33,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -221,7 +221,7 @@ fun AOTurboScreen(vm: MainViewModel) {
                     NavigationBarItem(
                         selected = state.selectedSection == HomeSection.APPS,
                         onClick = { vm.setSection(HomeSection.APPS) },
-                        icon = { Icon(Icons.Default.List, contentDescription = null) },
+                        icon = { Icon(Icons.AutoMirrored.Filled.List, contentDescription = null) },
                         label = { Text(HomeSection.APPS.label) }
                     )
                     NavigationBarItem(

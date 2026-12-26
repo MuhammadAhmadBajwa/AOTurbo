@@ -1,13 +1,19 @@
 package com.aoturbo.app.core.adb
 
 import android.content.Context
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
+import com.aoturbo.app.core.security.KeystoreVault
+import com.aoturbo.app.core.security.LocalNetworkGuard
 import io.github.muntashirakon.adb.AbsAdbConnectionManager
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
@@ -19,8 +25,6 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.math.BigInteger
-import java.net.Inet4Address
-import java.net.NetworkInterface
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.PrivateKey
@@ -32,15 +36,18 @@ import java.util.Date
 
 /**
  * Direct local Android 11+ Wireless Debugging manager powered by libadb-android.
- * Persists its own RSA-2048 keypair and X.509 certificate in app-private storage so
- * the user pairs once without requiring root or external broker apps.
+ * Security hardening:
+ * - Persists its RSA-2048 private key encrypted at rest via Android Keystore (AES-256-GCM).
+ * - Enforces LocalNetworkGuard on all pairing, manual connect, and mDNS auto-connect paths
+ *   so AOTurbo can never connect to an external server or rogue device on a shared Wi-Fi LAN.
  */
 class LocalAdbManager(
     private val appContext: Context
 ) : AbsAdbConnectionManager(), AdbClient {
 
     private val shellMutex = Mutex()
-    private val privateKeyFile = File(appContext.filesDir, "aoturbo_adb_private.pk8")
+    private val encryptedKeyFile = File(appContext.filesDir, "aoturbo_adb_private.pk8.enc")
+    private val legacyPlaintextKeyFile = File(appContext.filesDir, "aoturbo_adb_private.pk8")
     private val certFile = File(appContext.filesDir, "aoturbo_adb_cert.der")
 
     private val cachedPrivateKey: PrivateKey
@@ -82,19 +89,41 @@ class LocalAdbManager(
     }
 
     private fun loadOrCreateCredentials(): Pair<PrivateKey, Certificate> {
-        if (privateKeyFile.exists() && certFile.exists()) {
+        // 1. Seamless migration from legacy plaintext private key -> Keystore-encrypted blob
+        if (!encryptedKeyFile.exists() && legacyPlaintextKeyFile.exists() && certFile.exists()) {
             try {
-                val keySpec = PKCS8EncodedKeySpec(privateKeyFile.readBytes())
-                val privateKey = KeyFactory.getInstance("RSA").generatePrivate(keySpec)
+                val rawKey = legacyPlaintextKeyFile.readBytes()
+                val privateKey = KeyFactory.getInstance("RSA").generatePrivate(PKCS8EncodedKeySpec(rawKey))
                 val cert = CertificateFactory.getInstance("X.509")
                     .generateCertificate(ByteArrayInputStream(certFile.readBytes()))
+                KeystoreVault.encryptToFile(encryptedKeyFile, rawKey)
+                KeystoreVault.hardenFilePermissions(certFile)
+                KeystoreVault.secureDelete(legacyPlaintextKeyFile)
+                rawKey.fill(0)
                 return privateKey to cert
             } catch (_: Throwable) {
-                privateKeyFile.delete()
+                KeystoreVault.secureDelete(legacyPlaintextKeyFile)
+                encryptedKeyFile.delete()
                 certFile.delete()
             }
         }
 
+        // 2. Load Keystore-encrypted RSA private key
+        if (encryptedKeyFile.exists() && certFile.exists()) {
+            try {
+                val decrypted = KeystoreVault.decryptFromFile(encryptedKeyFile)
+                val privateKey = KeyFactory.getInstance("RSA").generatePrivate(PKCS8EncodedKeySpec(decrypted))
+                decrypted.fill(0)
+                val cert = CertificateFactory.getInstance("X.509")
+                    .generateCertificate(ByteArrayInputStream(certFile.readBytes()))
+                return privateKey to cert
+            } catch (_: Throwable) {
+                encryptedKeyFile.delete()
+                certFile.delete()
+            }
+        }
+
+        // 3. Generate fresh RSA-2048 keypair & 10-year self-signed X.509 certificate
         val keyPair = KeyPairGenerator.getInstance("RSA").apply {
             initialize(2048)
         }.generateKeyPair()
@@ -112,31 +141,18 @@ class LocalAdbManager(
         val signer = JcaContentSignerBuilder("SHA256withRSA").build(keyPair.private)
         val cert = JcaX509CertificateConverter().getCertificate(certBuilder.build(signer))
 
-        privateKeyFile.writeBytes(keyPair.private.encoded)
+        val encodedKey = keyPair.private.encoded
+        KeystoreVault.encryptToFile(encryptedKeyFile, encodedKey)
+        encodedKey.fill(0)
+        KeystoreVault.secureDelete(legacyPlaintextKeyFile)
+
         certFile.writeBytes(cert.encoded)
+        KeystoreVault.hardenFilePermissions(certFile)
 
         return keyPair.private to cert
     }
 
-    override fun getLocalWifiIp(): String? {
-        return try {
-            val interfaces = NetworkInterface.getNetworkInterfaces() ?: return null
-            var fallback: String? = null
-            for (ni in interfaces) {
-                if (!ni.isUp || ni.isLoopback) continue
-                for (addr in ni.inetAddresses) {
-                    if (addr is Inet4Address && !addr.isLoopbackAddress) {
-                        val ip = addr.hostAddress ?: continue
-                        if (ni.name.startsWith("wlan", ignoreCase = true)) return ip
-                        if (fallback == null) fallback = ip
-                    }
-                }
-            }
-            fallback
-        } catch (_: Throwable) {
-            null
-        }
-    }
+    override fun getLocalWifiIp(): String? = LocalNetworkGuard.getPreferredLocalWifiIp()
 
     override suspend fun pairLocal(
         port: Int,
@@ -149,7 +165,7 @@ class LocalAdbManager(
             require(cleanCode.length == 6 && cleanCode.all { it.isDigit() }) {
                 "Pairing code must be 6 digits"
             }
-            val candidates = buildHostCandidates(hostOverride)
+            val candidates = buildLocalOnlyHostCandidates(hostOverride)
             var lastErr: Throwable? = null
             for (host in candidates) {
                 try {
@@ -159,7 +175,7 @@ class LocalAdbManager(
                 }
             }
             throw lastErr ?: IllegalStateException(
-                "Pairing failed on ${candidates.joinToString()}:$port"
+                "Pairing failed on local port $port."
             )
         }
     }
@@ -168,29 +184,15 @@ class LocalAdbManager(
         withContext(Dispatchers.IO) {
             runCatching {
                 if (isConnected) return@runCatching
-                val wifiMgr = appContext.applicationContext
-                    .getSystemService(Context.WIFI_SERVICE) as? WifiManager
-                val lock = try {
-                    wifiMgr?.createMulticastLock("aoturbo_adb_mdns")?.apply {
-                        setReferenceCounted(false)
-                        acquire()
-                    }
-                } catch (_: Throwable) {
-                    null
-                }
-                try {
-                    val ok = autoConnect(appContext, timeoutMs)
-                    if (!ok && !isConnected) {
-                        val ipHint = getLocalWifiIp() ?: "127.0.0.1"
-                        throw IllegalStateException(
-                            "mDNS auto-discover timed out. Enter the Connect Port from Wireless Debugging (IP: $ipHint)."
-                        )
-                    }
-                } finally {
-                    try {
-                        if (lock?.isHeld == true) lock.release()
-                    } catch (_: Throwable) {
-                    }
+                val discovered = discoverLocalConnectEndpoint(timeoutMs)
+                    ?: throw IllegalStateException(
+                        "Could not auto-discover local Wireless Debugging. Make sure Wireless Debugging is ON, or enter the Connect Port manually."
+                    )
+
+                val (host, port) = discovered
+                val ok = connect(host, port)
+                if (!ok && !isConnected) {
+                    throw IllegalStateException("Local Wireless Debugging connection failed on port $port. Pair first if not paired.")
                 }
             }
         }
@@ -205,7 +207,7 @@ class LocalAdbManager(
                     } catch (_: Throwable) {
                     }
                 }
-                val candidates = buildHostCandidates(hostOverride)
+                val candidates = buildLocalOnlyHostCandidates(hostOverride)
                 var lastErr: Throwable? = null
                 for (host in candidates) {
                     try {
@@ -216,7 +218,7 @@ class LocalAdbManager(
                     }
                 }
                 throw lastErr ?: IllegalStateException(
-                    "Could not connect to ${candidates.joinToString()} on port $port."
+                    "Could not connect locally on port $port."
                 )
             }
         }
@@ -246,7 +248,6 @@ class LocalAdbManager(
                                 out.write(buf, 0, read)
                             }
                         } catch (e: IOException) {
-                            // libadb-android throws IOException("Stream closed") on normal EOF (CLSE)
                             val isNormalEof = stream.isClosed ||
                                 e.message?.contains("closed", ignoreCase = true) == true
                             if (!isNormalEof) throw e
@@ -263,10 +264,85 @@ class LocalAdbManager(
         }
     }
 
-    private fun buildHostCandidates(hostOverride: String?): List<String> {
+    /**
+     * Discovers `_adb-tls-connect._tcp.` via mDNS while strictly rejecting any service
+     * advertised by another device on the Wi-Fi network.
+     */
+    private suspend fun discoverLocalConnectEndpoint(timeoutMs: Long): Pair<String, Int>? {
+        val localAddresses = LocalNetworkGuard.getAllLocalAddresses()
+        val nsd = appContext.getSystemService(Context.NSD_SERVICE) as? NsdManager ?: return null
+        val wifiMgr = appContext.applicationContext
+            .getSystemService(Context.WIFI_SERVICE) as? WifiManager
+        val lock = try {
+            wifiMgr?.createMulticastLock("aoturbo_adb_mdns")?.apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        } catch (_: Throwable) {
+            null
+        }
+
+        val found = CompletableDeferred<Pair<String, Int>?>()
+        val listener = object : NsdManager.DiscoveryListener {
+            override fun onDiscoveryStarted(regType: String) {}
+            override fun onDiscoveryStopped(serviceType: String) {}
+            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
+                found.complete(null)
+            }
+
+            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {}
+            override fun onServiceLost(serviceInfo: NsdServiceInfo) {}
+
+            override fun onServiceFound(serviceInfo: NsdServiceInfo) {
+                if (found.isCompleted) return
+                try {
+                    @Suppress("DEPRECATION")
+                    nsd.resolveService(serviceInfo, object : NsdManager.ResolveListener {
+                        override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) {}
+                        override fun onServiceResolved(info: NsdServiceInfo) {
+                            @Suppress("DEPRECATION")
+                            val host = info.host?.hostAddress
+                            val port = info.port
+                            if (port in 1..65535 && LocalNetworkGuard.isLocalDeviceHost(host, localAddresses)) {
+                                found.complete(host!! to port)
+                            }
+                        }
+                    })
+                } catch (_: Throwable) {
+                }
+            }
+        }
+
+        return try {
+            nsd.discoverServices("_adb-tls-connect._tcp.", NsdManager.PROTOCOL_DNS_SD, listener)
+            withTimeoutOrNull(timeoutMs) { found.await() }
+        } catch (_: Throwable) {
+            null
+        } finally {
+            try {
+                nsd.stopServiceDiscovery(listener)
+            } catch (_: Throwable) {
+            }
+            try {
+                if (lock?.isHeld == true) lock.release()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun buildLocalOnlyHostCandidates(hostOverride: String?): List<String> {
+        val localAddresses = LocalNetworkGuard.getAllLocalAddresses()
         val list = LinkedHashSet<String>()
-        hostOverride?.trim()?.takeIf { it.isNotEmpty() }?.let { list.add(it) }
-        getLocalWifiIp()?.let { list.add(it) }
+        val trimmed = hostOverride?.trim().orEmpty()
+        if (trimmed.isNotEmpty()) {
+            if (!LocalNetworkGuard.isLocalDeviceHost(trimmed, localAddresses)) {
+                throw SecurityException(
+                    "Blocked non-local host: AOTurbo only connects to this device."
+                )
+            }
+            list.add(trimmed)
+        }
+        LocalNetworkGuard.getPreferredLocalWifiIp()?.let { list.add(it) }
         list.add("127.0.0.1")
         return list.toList()
     }

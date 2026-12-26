@@ -3,6 +3,7 @@ package com.aoturbo.app.data.repository
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import com.aoturbo.app.core.adb.AdbClient
+import com.aoturbo.app.core.security.PackageNameValidator
 import com.aoturbo.app.core.security.ProtectedAppPolicy
 import com.aoturbo.app.data.preferences.UserPreferencesStore
 import com.aoturbo.app.domain.model.AppDexInfo
@@ -85,7 +86,7 @@ class DexOptRepository(
         includeSecondaryDex: Boolean
     ): Result<CompileOutcome> {
         val start = System.currentTimeMillis()
-        if (!PACKAGE_NAME_REGEX.matches(packageName)) {
+        if (!PackageNameValidator.isValid(packageName)) {
             return Result.failure(IllegalArgumentException("Invalid package name: $packageName"))
         }
 
@@ -132,9 +133,5 @@ class DexOptRepository(
                 message = msg
             )
         )
-    }
-
-    companion object {
-        private val PACKAGE_NAME_REGEX = Regex("""^[a-zA-Z0-9._-]+$""")
     }
 }
