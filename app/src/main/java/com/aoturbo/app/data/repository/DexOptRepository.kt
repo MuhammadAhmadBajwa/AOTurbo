@@ -9,7 +9,9 @@ import com.aoturbo.app.domain.model.AppDexInfo
 import com.aoturbo.app.domain.model.CompileMode
 import com.aoturbo.app.domain.model.CompileOutcome
 import com.aoturbo.app.domain.model.CompileStatus
+import com.aoturbo.app.domain.model.StandbyBucket
 import com.aoturbo.app.domain.parser.DexOptOutputParser
+import com.aoturbo.app.domain.parser.MaintenanceOutputParser
 
 class DexOptRepository(
     private val context: Context,
@@ -21,6 +23,10 @@ class DexOptRepository(
         if (dumpRes.isFailure) return Result.failure(dumpRes.exceptionOrNull()!!)
 
         val parsed = DexOptOutputParser.parseAll(dumpRes.getOrThrow())
+        val bucketsMap = adbClient.runShell("am get-standby-bucket")
+            .getOrNull()
+            ?.let { MaintenanceOutputParser.parseAllStandbyBuckets(it) }
+            .orEmpty()
         val pm = context.packageManager
         val favorites = prefsStore.getFavorites()
         val customProtected = prefsStore.getCustomProtectedApps()
@@ -48,6 +54,7 @@ class DexOptRepository(
                 appName = label,
                 versionName = pkgInfo?.versionName.orEmpty(),
                 lastUpdateTimeMs = pkgInfo?.lastUpdateTime ?: 0L,
+                uid = appInfo?.uid ?: -1,
                 isUserApp = isUser,
                 isProtected = ProtectedAppPolicy.isProtected(
                     packageName = entry.packageName,
@@ -59,7 +66,8 @@ class DexOptRepository(
                 rawStatus = entry.rawStatus,
                 abi = entry.abi,
                 reason = entry.reason,
-                splitCount = entry.splitCount
+                splitCount = entry.splitCount,
+                standbyBucket = bucketsMap[entry.packageName] ?: StandbyBucket.UNKNOWN
             )
         }.sortedWith(
             compareBy<AppDexInfo> { !it.isFavorite }

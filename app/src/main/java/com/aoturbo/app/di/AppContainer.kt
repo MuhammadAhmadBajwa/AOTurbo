@@ -6,6 +6,7 @@ import com.aoturbo.app.core.adb.LocalAdbManager
 import com.aoturbo.app.core.thermal.ThermalMonitor
 import com.aoturbo.app.data.preferences.UserPreferencesStore
 import com.aoturbo.app.data.repository.DexOptRepository
+import com.aoturbo.app.data.repository.MaintenanceRepository
 
 /**
  * Lightweight manual dependency container following Android's recommended app architecture.
@@ -22,5 +23,8 @@ class AppContainer(context: Context) {
             adbClient = adbClient,
             prefsStore = preferencesStore
         )
+    }
+    val maintenanceRepository: MaintenanceRepository by lazy {
+        MaintenanceRepository(adbClient = adbClient)
     }
 }
