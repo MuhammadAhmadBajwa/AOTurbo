@@ -15,6 +15,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
@@ -94,35 +95,39 @@ class LocalAdbManager(
     private fun loadOrCreateCredentials(): Pair<PrivateKey, Certificate> {
         // 1. Seamless migration from legacy plaintext private key -> Keystore-encrypted blob
         if (!encryptedKeyFile.exists() && legacyPlaintextKeyFile.exists() && certFile.exists()) {
+            var rawKey: ByteArray? = null
             try {
-                val rawKey = legacyPlaintextKeyFile.readBytes()
+                rawKey = legacyPlaintextKeyFile.readBytes()
                 val privateKey = KeyFactory.getInstance("RSA").generatePrivate(PKCS8EncodedKeySpec(rawKey))
                 val cert = CertificateFactory.getInstance("X.509")
                     .generateCertificate(ByteArrayInputStream(certFile.readBytes()))
                 KeystoreVault.encryptToFile(encryptedKeyFile, rawKey)
                 KeystoreVault.hardenFilePermissions(certFile)
                 KeystoreVault.secureDelete(legacyPlaintextKeyFile)
-                rawKey.fill(0)
                 return privateKey to cert
             } catch (_: Throwable) {
                 KeystoreVault.secureDelete(legacyPlaintextKeyFile)
                 encryptedKeyFile.delete()
                 certFile.delete()
+            } finally {
+                rawKey?.fill(0)
             }
         }
 
         // 2. Load Keystore-encrypted RSA private key
         if (encryptedKeyFile.exists() && certFile.exists()) {
+            var decrypted: ByteArray? = null
             try {
-                val decrypted = KeystoreVault.decryptFromFile(encryptedKeyFile)
+                decrypted = KeystoreVault.decryptFromFile(encryptedKeyFile)
                 val privateKey = KeyFactory.getInstance("RSA").generatePrivate(PKCS8EncodedKeySpec(decrypted))
-                decrypted.fill(0)
                 val cert = CertificateFactory.getInstance("X.509")
                     .generateCertificate(ByteArrayInputStream(certFile.readBytes()))
                 return privateKey to cert
             } catch (_: Throwable) {
                 encryptedKeyFile.delete()
                 certFile.delete()
+            } finally {
+                decrypted?.fill(0)
             }
         }
 
@@ -145,8 +150,11 @@ class LocalAdbManager(
         val cert = JcaX509CertificateConverter().getCertificate(certBuilder.build(signer))
 
         val encodedKey = keyPair.private.encoded
-        KeystoreVault.encryptToFile(encryptedKeyFile, encodedKey)
-        encodedKey.fill(0)
+        try {
+            KeystoreVault.encryptToFile(encryptedKeyFile, encodedKey)
+        } finally {
+            encodedKey.fill(0)
+        }
         KeystoreVault.secureDelete(legacyPlaintextKeyFile)
 
         certFile.writeBytes(cert.encoded)
@@ -239,49 +247,56 @@ class LocalAdbManager(
                 if (!isConnected) {
                     throw IllegalStateException("Not connected to local ADB daemon")
                 }
-                // Frame every shell command with a random per-command EOF sentinel to avoid
-                // libadb-android 3.1.1's AdbStream mPendingClose deadlock on fast commands where
-                // adbd sends CLSE while the final WRTE chunk is still queued.
-                val sentinel = "__AOTURBO_EOF_${UUID.randomUUID().toString().replace("-", "")}__"
-                val sentinelBytes = sentinel.toByteArray(Charsets.UTF_8)
-                val wrappedCmd = "{ $command; }; printf '\\n%s\\n' '$sentinel'"
-                val stream = openStream("shell:$wrappedCmd")
-                val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
-                    if (cause != null) {
-                        runCatching { stream.close() }
-                    }
-                }
-                try {
-                    val out = ByteArrayOutputStream()
-                    val buf = ByteArray(8192)
-                    var tail = ByteArray(0)
-                    stream.openInputStream().use { input ->
-                        try {
-                            while (true) {
-                                val read = input.read(buf)
-                                if (read <= 0) break
-                                out.write(buf, 0, read)
-                                val combined = ByteArray(tail.size + read)
-                                System.arraycopy(tail, 0, combined, 0, tail.size)
-                                System.arraycopy(buf, 0, combined, tail.size, read)
-                                if (containsBytes(combined, sentinelBytes)) {
-                                    break
-                                }
-                                val keep = minOf(combined.size, sentinelBytes.size + 4)
-                                tail = combined.copyOfRange(combined.size - keep, combined.size)
-                            }
-                        } catch (e: IOException) {
-                            val isNormalEof = stream.isClosed ||
-                                e.message?.contains("closed", ignoreCase = true) == true
-                            if (!isNormalEof) throw e
+                withTimeout(SHELL_COMMAND_TIMEOUT_MS) {
+                    // Frame every shell command with a random per-command EOF sentinel to avoid
+                    // libadb-android 3.1.1's AdbStream mPendingClose deadlock on fast commands where
+                    // adbd sends CLSE while the final WRTE chunk is still queued.
+                    val sentinel = "__AOTURBO_EOF_${UUID.randomUUID().toString().replace("-", "")}__"
+                    val sentinelBytes = sentinel.toByteArray(Charsets.UTF_8)
+                    val wrappedCmd = "{ $command; }; printf '\\n%s\\n' '$sentinel'"
+                    val stream = openStream("shell:$wrappedCmd")
+                    val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+                        if (cause != null) {
+                            runCatching { stream.close() }
                         }
                     }
-                    stripTrailingSentinel(out.toString(Charsets.UTF_8.name()), sentinel)
-                } finally {
-                    cancelHandle?.dispose()
                     try {
-                        stream.close()
-                    } catch (_: Throwable) {
+                        val out = ByteArrayOutputStream()
+                        val buf = ByteArray(8192)
+                        var tail = ByteArray(0)
+                        var totalBytes = 0
+                        stream.openInputStream().use { input ->
+                            try {
+                                while (true) {
+                                    val read = input.read(buf)
+                                    if (read <= 0) break
+                                    totalBytes += read
+                                    if (totalBytes > MAX_SHELL_OUTPUT_BYTES) {
+                                        throw IOException("Shell output exceeded safety limit")
+                                    }
+                                    out.write(buf, 0, read)
+                                    val combined = ByteArray(tail.size + read)
+                                    System.arraycopy(tail, 0, combined, 0, tail.size)
+                                    System.arraycopy(buf, 0, combined, tail.size, read)
+                                    if (containsBytes(combined, sentinelBytes)) {
+                                        break
+                                    }
+                                    val keep = minOf(combined.size, sentinelBytes.size + 4)
+                                    tail = combined.copyOfRange(combined.size - keep, combined.size)
+                                }
+                            } catch (e: IOException) {
+                                val isNormalEof = stream.isClosed ||
+                                    e.message?.contains("closed", ignoreCase = true) == true
+                                if (!isNormalEof) throw e
+                            }
+                        }
+                        stripTrailingSentinel(out.toString(Charsets.UTF_8.name()), sentinel)
+                    } finally {
+                        cancelHandle?.dispose()
+                        try {
+                            stream.close()
+                        } catch (_: Throwable) {
+                        }
                     }
                 }
             }
@@ -382,10 +397,15 @@ class LocalAdbManager(
                     "Blocked non-local host: AOTurbo only connects to this device."
                 )
             }
-            list.add(trimmed)
+            list.add(LocalNetworkGuard.canonicalConnectHost(trimmed))
         }
         LocalNetworkGuard.getPreferredLocalWifiIp()?.let { list.add(it) }
         list.add("127.0.0.1")
         return list.toList()
+    }
+
+    companion object {
+        private const val SHELL_COMMAND_TIMEOUT_MS = 180_000L
+        private const val MAX_SHELL_OUTPUT_BYTES = 16 * 1024 * 1024 // 16 MB safety ceiling
     }
 }

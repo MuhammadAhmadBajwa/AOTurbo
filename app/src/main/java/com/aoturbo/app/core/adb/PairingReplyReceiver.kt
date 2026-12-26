@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.app.RemoteInput
 import com.aoturbo.app.AOTurboApp
+import com.aoturbo.app.core.security.LocalNetworkGuard
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -48,7 +49,8 @@ class PairingReplyReceiver : BroadcastReceiver() {
                             body = "Completing TLSv1.3 SPAKE2 handshake..."
                         )
 
-                        val adb = (context.applicationContext as AOTurboApp).container.adbClient
+                        val app = context.applicationContext as? AOTurboApp ?: return@launch
+                        val adb = app.container.adbClient
                         val res = adb.pairLocal(port, code, host)
                         if (res.isSuccess) {
                             PairingNotificationHelper.stopPairingHelper(context, dismissNotification = false)
@@ -58,11 +60,13 @@ class PairingReplyReceiver : BroadcastReceiver() {
                                 message = "Paired on port $port! Tap to return to AOTurbo and connect."
                             )
                         } else {
-                            val err = res.exceptionOrNull()?.message ?: "Handshake failed"
+                            val rawErr = res.exceptionOrNull()?.message ?: "Handshake failed"
+                            // Never echo back the 6-digit pairing code in a notification
+                            val safeErr = rawErr.replace(code, "******").take(140)
                             PairingNotificationHelper.showInputNotification(
                                 context = context,
                                 title = "Pairing Failed — Try Again",
-                                body = "$err. Re-check port & 6-digit code (format: 'port code')."
+                                body = "$safeErr. Re-check port & 6-digit code (format: 'port code')."
                             )
                         }
                     } finally {
@@ -103,12 +107,7 @@ class PairingReplyReceiver : BroadcastReceiver() {
 
             val first = tokens[0]
             val second = tokens[1]
-            val (host, port) = if (first.contains(":")) {
-                val hp = first.split(":", limit = 2)
-                hp[0].ifBlank { null } to hp[1].toIntOrNull()
-            } else {
-                null to first.toIntOrNull()
-            }
+            val (host, port) = LocalNetworkGuard.parseHostAndPort(first)
             if (port == null || port !in 1..65535) return null
             if (second.length != 6 || !second.all { it.isDigit() }) return null
             return Triple(host, port, second)

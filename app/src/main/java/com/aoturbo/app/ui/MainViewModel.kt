@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.aoturbo.app.core.adb.AdbClient
+import com.aoturbo.app.core.security.LocalNetworkGuard
+import com.aoturbo.app.core.security.PackageNameValidator
 import com.aoturbo.app.core.thermal.ThermalMonitor
 import com.aoturbo.app.data.preferences.UserPreferencesStore
 import com.aoturbo.app.data.repository.DexOptRepository
@@ -115,7 +117,10 @@ class MainViewModel(
     }
 
     fun pairDevice(portOrHostPort: String, codeText: String) {
-        val (host, port) = parseHostPort(portOrHostPort)
+        if (_ui.value.connectionState == ConnectionState.PAIRING ||
+            _ui.value.connectionState == ConnectionState.CONNECTING
+        ) return
+        val (host, port) = LocalNetworkGuard.parseHostAndPort(portOrHostPort)
         if (port == null || port !in 1..65535) {
             appendLog("Invalid pairing port: $portOrHostPort")
             _ui.update { it.copy(statusBanner = "Enter a valid pairing port (e.g. 37123).") }
@@ -154,6 +159,9 @@ class MainViewModel(
     }
 
     fun autoConnect() {
+        if (_ui.value.connectionState == ConnectionState.PAIRING ||
+            _ui.value.connectionState == ConnectionState.CONNECTING
+        ) return
         viewModelScope.launch {
             _ui.update {
                 it.copy(
@@ -186,7 +194,10 @@ class MainViewModel(
     }
 
     fun connectManual(portOrHostPort: String) {
-        val (host, port) = parseHostPort(portOrHostPort)
+        if (_ui.value.connectionState == ConnectionState.PAIRING ||
+            _ui.value.connectionState == ConnectionState.CONNECTING
+        ) return
+        val (host, port) = LocalNetworkGuard.parseHostAndPort(portOrHostPort)
         if (port == null || port !in 1..65535) {
             _ui.update { it.copy(statusBanner = "Enter a valid Connect Port (or IP:Port).") }
             return
@@ -245,6 +256,7 @@ class MainViewModel(
             _ui.update { it.copy(statusBanner = "Connect to Wireless Debugging first.") }
             return
         }
+        if (_ui.value.isScanning) return
         viewModelScope.launch {
             _ui.update {
                 it.copy(
@@ -395,6 +407,8 @@ class MainViewModel(
                         }
                     )
                 }
+            } else {
+                handlePowerActionFailure("Standby bucket update failed", res.exceptionOrNull())
             }
         }
     }
@@ -408,12 +422,17 @@ class MainViewModel(
                 _ui.update { state ->
                     state.copy(selectedAppPower = state.selectedAppPower?.copy(backgroundRunRestricted = restricted))
                 }
+            } else {
+                handlePowerActionFailure("Background execution update failed", res.exceptionOrNull())
             }
         }
     }
 
     fun setAppBackgroundDataBlocked(app: AppDexInfo, blocked: Boolean) {
-        if (isSelfPackage(app.packageName) || (_ui.value.protectSensitiveApps && app.isProtected) || app.uid < 10000) return
+        if (isSelfPackage(app.packageName) ||
+            (_ui.value.protectSensitiveApps && app.isProtected) ||
+            !PackageNameValidator.isUserApplicationUid(app.uid)
+        ) return
         viewModelScope.launch {
             val res = maintenanceRepo.setBackgroundDataBlocked(app.uid, blocked)
             if (res.isSuccess) {
@@ -421,6 +440,8 @@ class MainViewModel(
                 _ui.update { state ->
                     state.copy(selectedAppPower = state.selectedAppPower?.copy(backgroundDataBlocked = blocked))
                 }
+            } else {
+                handlePowerActionFailure("Background data update failed", res.exceptionOrNull())
             }
         }
     }
@@ -443,7 +464,25 @@ class MainViewModel(
                         }
                     )
                 }
+            } else {
+                handlePowerActionFailure("Power reset failed", res.exceptionOrNull())
             }
+        }
+    }
+
+    private fun handlePowerActionFailure(prefix: String, error: Throwable?) {
+        val err = error?.message ?: "unknown error"
+        appendLog("$prefix: $err")
+        if (!adbClient.isAdbConnected) {
+            _ui.update {
+                it.copy(
+                    connectionState = ConnectionState.DISCONNECTED,
+                    selectedAppPower = null,
+                    statusBanner = "Wireless debugging disconnected. Reconnect to continue."
+                )
+            }
+        } else {
+            _ui.update { it.copy(statusBanner = "$prefix: $err") }
         }
     }
 
@@ -493,16 +532,6 @@ class MainViewModel(
             mode = _ui.value.compileMode,
             includeSecondaryDex = _ui.value.includeSecondaryDex
         )
-    }
-
-    private fun parseHostPort(input: String): Pair<String?, Int?> {
-        val trimmed = input.trim()
-        return if (trimmed.contains(":")) {
-            val parts = trimmed.split(":", limit = 2)
-            parts[0].trim().ifEmpty { null } to parts[1].trim().toIntOrNull()
-        } else {
-            null to trimmed.toIntOrNull()
-        }
     }
 
     companion object {

@@ -7,6 +7,7 @@ import com.aoturbo.app.domain.model.CacheTrimResult
 import com.aoturbo.app.domain.model.StandbyBucket
 import com.aoturbo.app.domain.model.StorageHealthInfo
 import com.aoturbo.app.domain.parser.MaintenanceOutputParser
+import kotlin.math.roundToInt
 
 /**
  * Local Wireless ADB repository for safe storage maintenance (cache trim, fstrim, PSI I/O)
@@ -45,7 +46,7 @@ class MaintenanceRepository(
             ?: return Result.failure(IllegalStateException("Could not verify free storage after trim."))
 
         val (totalKb, usedKb, afterAvailKb) = parsedAfter
-        val pct = if (totalKb > 0L) ((usedKb * 100.0) / totalKb).toInt().coerceIn(0, 100) else 0
+        val pct = if (totalKb > 0L) ((usedKb * 100.0) / totalKb).roundToInt().coerceIn(0, 100) else 0
         val reclaimedKb = (afterAvailKb - beforeAvailKb).coerceAtLeast(0L)
 
         return Result.success(
@@ -80,7 +81,7 @@ class MaintenanceRepository(
         val appOpsRaw = adbClient.runShell("appops get $packageName RUN_ANY_IN_BACKGROUND").getOrDefault("")
         val bgRestricted = MaintenanceOutputParser.isBackgroundRestricted(appOpsRaw)
 
-        val blockedUids = if (uid >= 10000) {
+        val blockedUids = if (PackageNameValidator.isUserApplicationUid(uid)) {
             val netRaw = adbClient.runShell("cmd netpolicy list restrict-background-blacklist").getOrDefault("")
             MaintenanceOutputParser.parseBlockedBackgroundUids(netRaw)
         } else {
@@ -124,7 +125,7 @@ class MaintenanceRepository(
     }
 
     suspend fun setBackgroundDataBlocked(uid: Int, blocked: Boolean): Result<Unit> {
-        if (uid < 10000) {
+        if (!PackageNameValidator.isUserApplicationUid(uid)) {
             return Result.failure(IllegalArgumentException("Only user app UIDs can be restricted"))
         }
         val action = if (blocked) "add" else "remove"
@@ -135,11 +136,15 @@ class MaintenanceRepository(
         if (!PackageNameValidator.isValid(packageName)) {
             return Result.failure(IllegalArgumentException("Invalid package name"))
         }
-        adbClient.runShell("am set-standby-bucket $packageName working_set")
-        adbClient.runShell("appops set $packageName RUN_IN_BACKGROUND allow")
-        adbClient.runShell("appops set $packageName RUN_ANY_IN_BACKGROUND allow")
-        if (uid >= 10000) {
-            adbClient.runShell("cmd netpolicy remove restrict-background-blacklist $uid")
+        val r1 = adbClient.runShell("am set-standby-bucket $packageName working_set")
+        if (r1.isFailure) return Result.failure(r1.exceptionOrNull()!!)
+        val r2 = adbClient.runShell("appops set $packageName RUN_IN_BACKGROUND allow")
+        if (r2.isFailure) return Result.failure(r2.exceptionOrNull()!!)
+        val r3 = adbClient.runShell("appops set $packageName RUN_ANY_IN_BACKGROUND allow")
+        if (r3.isFailure) return Result.failure(r3.exceptionOrNull()!!)
+        if (PackageNameValidator.isUserApplicationUid(uid)) {
+            val r4 = adbClient.runShell("cmd netpolicy remove restrict-background-blacklist $uid")
+            if (r4.isFailure) return Result.failure(r4.exceptionOrNull()!!)
         }
         return Result.success(Unit)
     }

@@ -50,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aoturbo.app.R
+import com.aoturbo.app.core.security.PackageNameValidator
 import com.aoturbo.app.domain.model.AppDexInfo
 import com.aoturbo.app.domain.model.AppPowerInfo
 import com.aoturbo.app.domain.model.CompileMode
@@ -585,7 +586,7 @@ fun AppDetailSheet(
                                 )
                             }
 
-                            if (app.uid >= 10000) {
+                            if (PackageNameValidator.isUserApplicationUid(app.uid)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,

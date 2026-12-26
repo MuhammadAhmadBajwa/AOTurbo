@@ -9,6 +9,8 @@ import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
 import com.aoturbo.app.core.security.LocalNetworkGuard
@@ -33,6 +35,11 @@ object PairingNotificationHelper {
     @Volatile
     var discoveredHost: String? = null
         private set
+
+    private const val MDNS_DISCOVERY_TIMEOUT_MS = 5 * 60 * 1000L // 5 min safety release
+    private val stateLock = Any()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var timeoutRunnable: Runnable? = null
 
     private var nsdManager: NsdManager? = null
     private var discoveryListener: NsdManager.DiscoveryListener? = null
@@ -61,62 +68,79 @@ object PairingNotificationHelper {
     }
 
     private fun startMdnsPairingDiscovery(context: Context) {
-        stopMdnsDiscovery()
-        try {
-            val wifiMgr = context.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-            multicastLock = wifiMgr?.createMulticastLock("aoturbo_pair_mdns")?.apply {
-                setReferenceCounted(false)
-                acquire()
-            }
-        } catch (_: Throwable) {
-        }
-
-        val mgr = context.getSystemService(Context.NSD_SERVICE) as? NsdManager ?: return
-        nsdManager = mgr
-
-        val listener = object : NsdManager.DiscoveryListener {
-            override fun onDiscoveryStarted(regType: String) {}
-            override fun onDiscoveryStopped(serviceType: String) {}
-            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
-                stopMdnsDiscovery()
+        synchronized(stateLock) {
+            stopMdnsDiscoveryLocked()
+            try {
+                val wifiMgr = context.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                multicastLock = wifiMgr?.createMulticastLock("aoturbo_pair_mdns")?.apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+            } catch (_: Throwable) {
             }
 
-            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {}
-            override fun onServiceLost(serviceInfo: NsdServiceInfo) {}
+            val mgr = context.getSystemService(Context.NSD_SERVICE) as? NsdManager ?: run {
+                stopMdnsDiscoveryLocked()
+                return
+            }
+            nsdManager = mgr
 
-            override fun onServiceFound(serviceInfo: NsdServiceInfo) {
-                try {
-                    @Suppress("DEPRECATION")
-                    mgr.resolveService(serviceInfo, object : NsdManager.ResolveListener {
-                        override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) {}
-                        override fun onServiceResolved(info: NsdServiceInfo) {
-                            val port = info.port
-                            @Suppress("DEPRECATION")
-                            val host = info.host?.hostAddress
-                            // Ignore mDNS pairing advertisements from any other device on the Wi-Fi LAN
-                            if (port in 1..65535 && LocalNetworkGuard.isLocalDeviceHost(host)) {
-                                discoveredPort = port
-                                discoveredHost = host
-                                showInputNotification(
-                                    context = context,
-                                    title = "Pairing Port Found ($port)!",
-                                    body = "Tap 'Enter Code' below and enter ONLY the 6-digit pairing code."
-                                )
+            val listener = object : NsdManager.DiscoveryListener {
+                override fun onDiscoveryStarted(regType: String) {}
+                override fun onDiscoveryStopped(serviceType: String) {}
+                override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
+                    stopMdnsDiscovery()
+                }
+
+                override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {}
+                override fun onServiceLost(serviceInfo: NsdServiceInfo) {}
+
+                override fun onServiceFound(serviceInfo: NsdServiceInfo) {
+                    try {
+                        @Suppress("DEPRECATION")
+                        mgr.resolveService(serviceInfo, object : NsdManager.ResolveListener {
+                            override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) {}
+                            override fun onServiceResolved(info: NsdServiceInfo) {
+                                val port = info.port
+                                @Suppress("DEPRECATION")
+                                val host = info.host?.hostAddress
+                                // Ignore mDNS pairing advertisements from any other device on the Wi-Fi LAN
+                                if (port in 1..65535 && LocalNetworkGuard.isLocalDeviceHost(host)) {
+                                    discoveredPort = port
+                                    discoveredHost = host
+                                    showInputNotification(
+                                        context = context,
+                                        title = "Pairing Port Found ($port)!",
+                                        body = "Tap 'Enter Code' below and enter ONLY the 6-digit pairing code."
+                                    )
+                                }
                             }
-                        }
-                    })
-                } catch (_: Throwable) {
+                        })
+                    } catch (_: Throwable) {
+                    }
                 }
             }
-        }
-        discoveryListener = listener
-        try {
-            mgr.discoverServices("_adb-tls-pairing._tcp.", NsdManager.PROTOCOL_DNS_SD, listener)
-        } catch (_: Throwable) {
+            discoveryListener = listener
+            try {
+                mgr.discoverServices("_adb-tls-pairing._tcp.", NsdManager.PROTOCOL_DNS_SD, listener)
+                val autoStop = Runnable { stopMdnsDiscovery() }
+                timeoutRunnable = autoStop
+                mainHandler.postDelayed(autoStop, MDNS_DISCOVERY_TIMEOUT_MS)
+            } catch (_: Throwable) {
+                stopMdnsDiscoveryLocked()
+            }
         }
     }
 
     private fun stopMdnsDiscovery() {
+        synchronized(stateLock) {
+            stopMdnsDiscoveryLocked()
+        }
+    }
+
+    private fun stopMdnsDiscoveryLocked() {
+        timeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+        timeoutRunnable = null
         try {
             discoveryListener?.let { nsdManager?.stopServiceDiscovery(it) }
         } catch (_: Throwable) {

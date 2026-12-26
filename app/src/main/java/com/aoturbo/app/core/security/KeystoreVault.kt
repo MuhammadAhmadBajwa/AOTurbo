@@ -3,7 +3,11 @@ package com.aoturbo.app.core.security
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.io.File
+import java.io.FileOutputStream
+import java.security.InvalidKeyException
 import java.security.KeyStore
+import java.security.KeyStoreException
+import java.security.UnrecoverableKeyException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -20,10 +24,9 @@ object KeystoreVault {
     private const val IV_BYTES = 12
     private const val TAG_BITS = 128
 
+    @Synchronized
     fun encryptToFile(file: File, plaintext: ByteArray) {
-        val key = getOrCreateMasterKey()
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, key)
+        val cipher = initEncryptCipherWithRecovery()
         val iv = cipher.iv
         require(iv.size == IV_BYTES) { "Unexpected GCM IV length: ${iv.size}" }
         val ciphertext = cipher.doFinal(plaintext)
@@ -32,10 +35,26 @@ object KeystoreVault {
         System.arraycopy(iv, 0, blob, 0, iv.size)
         System.arraycopy(ciphertext, 0, blob, iv.size, ciphertext.size)
 
-        file.writeBytes(blob)
-        hardenFilePermissions(file)
+        // Atomic write via sibling temp file to avoid corrupting credentials on mid-write crash
+        val tempFile = File(file.parentFile, "${file.name}.tmp")
+        try {
+            FileOutputStream(tempFile).use { fos ->
+                fos.write(blob)
+                fos.fd.sync()
+            }
+            hardenFilePermissions(tempFile)
+            if (!tempFile.renameTo(file)) {
+                file.writeBytes(blob)
+                tempFile.delete()
+            }
+            hardenFilePermissions(file)
+        } finally {
+            blob.fill(0)
+            if (tempFile.exists()) tempFile.delete()
+        }
     }
 
+    @Synchronized
     fun decryptFromFile(file: File): ByteArray {
         val blob = file.readBytes()
         require(blob.size > IV_BYTES + 16) { "Encrypted key blob is truncated" }
@@ -70,6 +89,39 @@ object KeystoreVault {
         } catch (_: Throwable) {
         } finally {
             file.delete()
+        }
+    }
+
+    /**
+     * Recovers automatically if the Android Keystore entry was permanently invalidated
+     * (e.g. after an OEM firmware upgrade or credential storage reset) by rotating the wrapper key.
+     */
+    private fun initEncryptCipherWithRecovery(): Cipher {
+        return try {
+            val key = getOrCreateMasterKey()
+            Cipher.getInstance(TRANSFORMATION).apply {
+                init(Cipher.ENCRYPT_MODE, key)
+            }
+        } catch (e: Exception) {
+            if (e is InvalidKeyException || e is KeyStoreException || e is UnrecoverableKeyException) {
+                deleteMasterKeySilently()
+                val freshKey = getOrCreateMasterKey()
+                Cipher.getInstance(TRANSFORMATION).apply {
+                    init(Cipher.ENCRYPT_MODE, freshKey)
+                }
+            } else {
+                throw e
+            }
+        }
+    }
+
+    private fun deleteMasterKeySilently() {
+        try {
+            val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            if (ks.containsAlias(MASTER_KEY_ALIAS)) {
+                ks.deleteEntry(MASTER_KEY_ALIAS)
+            }
+        } catch (_: Throwable) {
         }
     }
 

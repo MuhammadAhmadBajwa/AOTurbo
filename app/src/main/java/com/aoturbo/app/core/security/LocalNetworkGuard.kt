@@ -8,7 +8,7 @@ import java.net.NetworkInterface
  * rejects any host IP that does not belong to this device's own local network interfaces or loopback.
  */
 object LocalNetworkGuard {
-    private val loopbackHosts = setOf("127.0.0.1", "::1", "localhost")
+    private val loopbackHosts = setOf("127.0.0.1", "::1", "0:0:0:0:0:0:0:1", "localhost")
 
     fun getAllLocalAddresses(): Set<String> {
         val addrs = HashSet<String>(loopbackHosts)
@@ -18,7 +18,7 @@ object LocalNetworkGuard {
                 if (!ni.isUp) continue
                 for (addr in ni.inetAddresses) {
                     val raw = addr.hostAddress ?: continue
-                    val normalized = stripZoneId(raw)
+                    val normalized = normalizeHostLiteral(raw)
                     if (normalized.isNotEmpty()) {
                         addrs.add(normalized)
                     }
@@ -55,12 +55,56 @@ object LocalNetworkGuard {
         localAddresses: Set<String> = getAllLocalAddresses()
     ): Boolean {
         if (host.isNullOrBlank()) return false
-        val normalized = stripZoneId(host.trim().lowercase())
+        val normalized = normalizeHostLiteral(host)
+        if (normalized.isEmpty()) return false
         return normalized in localAddresses
     }
 
-    private fun stripZoneId(ip: String): String {
-        val idx = ip.indexOf('%')
-        return if (idx >= 0) ip.substring(0, idx) else ip
+    /**
+     * Normalizes a host literal (trims, strips optional IPv6 brackets and zone IDs, lowercases).
+     * Never performs DNS resolution.
+     */
+    fun normalizeHostLiteral(host: String): String {
+        var s = host.trim().lowercase()
+        if (s.startsWith("[") && s.endsWith("]") && s.length > 2) {
+            s = s.substring(1, s.length - 1)
+        }
+        val zoneIdx = s.indexOf('%')
+        if (zoneIdx >= 0) {
+            s = s.substring(0, zoneIdx)
+        }
+        return s
+    }
+
+    /**
+     * Maps `"localhost"` directly to `"127.0.0.1"` to avoid trusting `/etc/hosts` on modified devices.
+     */
+    fun canonicalConnectHost(host: String): String {
+        val normalized = normalizeHostLiteral(host)
+        return if (normalized == "localhost") "127.0.0.1" else normalized
+    }
+
+    /**
+     * Parses `port`, `ipv4:port`, or `[ipv6]:port` safely without breaking IPv6 colons.
+     */
+    fun parseHostAndPort(input: String): Pair<String?, Int?> {
+        val trimmed = input.trim()
+        if (trimmed.isEmpty()) return null to null
+        if (trimmed.startsWith("[")) {
+            val closeBracket = trimmed.indexOf(']')
+            if (closeBracket <= 1) return null to null
+            val host = trimmed.substring(1, closeBracket).trim().ifEmpty { null }
+            val rest = trimmed.substring(closeBracket + 1)
+            if (!rest.startsWith(":")) return host to null
+            return host to rest.substring(1).trim().toIntOrNull()
+        }
+        val lastColon = trimmed.lastIndexOf(':')
+        return if (lastColon > 0) {
+            val host = trimmed.substring(0, lastColon).trim().ifEmpty { null }
+            val port = trimmed.substring(lastColon + 1).trim().toIntOrNull()
+            host to port
+        } else {
+            null to trimmed.toIntOrNull()
+        }
     }
 }
