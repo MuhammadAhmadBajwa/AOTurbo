@@ -67,18 +67,20 @@ class BatchOptimizationCoordinator(
     ) {
         if (targets.isEmpty() || _progress.value.isRunning) return
 
+        // Update state synchronously before launching the foreground service so the service
+        // never observes a stale completed state from a prior batch.
+        _progress.value = BatchCompileProgress(
+            isRunning = true,
+            currentIndex = 0,
+            totalCount = targets.size,
+            batteryTempC = thermalMonitor.readSnapshot().batteryTempC,
+            statusText = "Preparing to optimize ${targets.size} app(s)..."
+        )
         startForegroundServiceSafely()
 
         activeJob = scope.launch {
             var okCount = 0
             var failCount = 0
-            _progress.value = BatchCompileProgress(
-                isRunning = true,
-                currentIndex = 0,
-                totalCount = targets.size,
-                batteryTempC = thermalMonitor.readSnapshot().batteryTempC,
-                statusText = "Preparing to optimize ${targets.size} app(s)..."
-            )
 
             try {
                 for ((idx, app) in targets.withIndex()) {

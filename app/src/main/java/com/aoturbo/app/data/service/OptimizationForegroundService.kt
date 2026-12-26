@@ -38,6 +38,7 @@ class OptimizationForegroundService : Service() {
         when (intent?.action) {
             ACTION_CANCEL_BATCH -> {
                 coordinator.cancelBatch()
+                stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
             }

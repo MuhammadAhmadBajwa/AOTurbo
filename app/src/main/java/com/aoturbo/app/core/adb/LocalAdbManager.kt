@@ -10,6 +10,8 @@ import com.aoturbo.app.core.security.LocalNetworkGuard
 import io.github.muntashirakon.adb.AbsAdbConnectionManager
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -33,6 +35,7 @@ import java.security.cert.Certificate
 import java.security.cert.CertificateFactory
 import java.security.spec.PKCS8EncodedKeySpec
 import java.util.Date
+import java.util.UUID
 
 /**
  * Direct local Android 11+ Wireless Debugging manager powered by libadb-android.
@@ -236,16 +239,36 @@ class LocalAdbManager(
                 if (!isConnected) {
                     throw IllegalStateException("Not connected to local ADB daemon")
                 }
-                val stream = openStream("shell:$command")
+                // Frame every shell command with a random per-command EOF sentinel to avoid
+                // libadb-android 3.1.1's AdbStream mPendingClose deadlock on fast commands where
+                // adbd sends CLSE while the final WRTE chunk is still queued.
+                val sentinel = "__AOTURBO_EOF_${UUID.randomUUID().toString().replace("-", "")}__"
+                val sentinelBytes = sentinel.toByteArray(Charsets.UTF_8)
+                val wrappedCmd = "{ $command; }; printf '\\n%s\\n' '$sentinel'"
+                val stream = openStream("shell:$wrappedCmd")
+                val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+                    if (cause != null) {
+                        runCatching { stream.close() }
+                    }
+                }
                 try {
                     val out = ByteArrayOutputStream()
                     val buf = ByteArray(8192)
+                    var tail = ByteArray(0)
                     stream.openInputStream().use { input ->
                         try {
                             while (true) {
                                 val read = input.read(buf)
                                 if (read <= 0) break
                                 out.write(buf, 0, read)
+                                val combined = ByteArray(tail.size + read)
+                                System.arraycopy(tail, 0, combined, 0, tail.size)
+                                System.arraycopy(buf, 0, combined, tail.size, read)
+                                if (containsBytes(combined, sentinelBytes)) {
+                                    break
+                                }
+                                val keep = minOf(combined.size, sentinelBytes.size + 4)
+                                tail = combined.copyOfRange(combined.size - keep, combined.size)
                             }
                         } catch (e: IOException) {
                             val isNormalEof = stream.isClosed ||
@@ -253,8 +276,9 @@ class LocalAdbManager(
                             if (!isNormalEof) throw e
                         }
                     }
-                    out.toString(Charsets.UTF_8.name())
+                    stripTrailingSentinel(out.toString(Charsets.UTF_8.name()), sentinel)
                 } finally {
+                    cancelHandle?.dispose()
                     try {
                         stream.close()
                     } catch (_: Throwable) {
@@ -262,6 +286,24 @@ class LocalAdbManager(
                 }
             }
         }
+    }
+
+    private fun containsBytes(haystack: ByteArray, needle: ByteArray): Boolean {
+        if (needle.isEmpty() || haystack.size < needle.size) return false
+        outer@ for (i in 0..(haystack.size - needle.size)) {
+            for (j in needle.indices) {
+                if (haystack[i + j] != needle[j]) continue@outer
+            }
+            return true
+        }
+        return false
+    }
+
+    private fun stripTrailingSentinel(raw: String, sentinel: String): String {
+        val idx = raw.lastIndexOf(sentinel)
+        if (idx < 0) return raw
+        val cutAt = if (idx > 0 && raw[idx - 1] == '\n') idx - 1 else idx
+        return raw.substring(0, cutAt)
     }
 
     /**
