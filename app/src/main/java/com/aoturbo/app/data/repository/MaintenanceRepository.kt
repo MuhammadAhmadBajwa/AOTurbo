@@ -7,6 +7,7 @@ import com.aoturbo.app.domain.model.CacheTrimResult
 import com.aoturbo.app.domain.model.StandbyBucket
 import com.aoturbo.app.domain.model.StorageHealthInfo
 import com.aoturbo.app.domain.parser.MaintenanceOutputParser
+import com.aoturbo.app.ui.isSelfPackage
 import kotlin.math.roundToInt
 
 /**
@@ -99,9 +100,15 @@ class MaintenanceRepository(
         )
     }
 
-    suspend fun setStandbyBucket(packageName: String, bucket: StandbyBucket): Result<Unit> {
+    suspend fun setStandbyBucket(packageName: String, uid: Int, bucket: StandbyBucket): Result<Unit> {
         if (!PackageNameValidator.isValid(packageName)) {
             return Result.failure(IllegalArgumentException("Invalid package name"))
+        }
+        if (isSelfPackage(packageName)) {
+            return Result.failure(IllegalArgumentException("Cannot restrict AOTurbo itself"))
+        }
+        if (!PackageNameValidator.isUserApplicationUid(uid)) {
+            return Result.failure(IllegalArgumentException("Only user app UIDs can be restricted"))
         }
         val target = when (bucket) {
             StandbyBucket.ACTIVE,
@@ -114,9 +121,15 @@ class MaintenanceRepository(
         return adbClient.runShell("am set-standby-bucket $packageName $target").map { }
     }
 
-    suspend fun setBackgroundExecutionRestricted(packageName: String, restricted: Boolean): Result<Unit> {
+    suspend fun setBackgroundExecutionRestricted(packageName: String, uid: Int, restricted: Boolean): Result<Unit> {
         if (!PackageNameValidator.isValid(packageName)) {
             return Result.failure(IllegalArgumentException("Invalid package name"))
+        }
+        if (isSelfPackage(packageName)) {
+            return Result.failure(IllegalArgumentException("Cannot restrict AOTurbo itself"))
+        }
+        if (!PackageNameValidator.isUserApplicationUid(uid)) {
+            return Result.failure(IllegalArgumentException("Only user app UIDs can be restricted"))
         }
         val mode = if (restricted) "ignore" else "allow"
         val r1 = adbClient.runShell("appops set $packageName RUN_IN_BACKGROUND $mode")
@@ -136,16 +149,20 @@ class MaintenanceRepository(
         if (!PackageNameValidator.isValid(packageName)) {
             return Result.failure(IllegalArgumentException("Invalid package name"))
         }
+        if (isSelfPackage(packageName)) {
+            return Result.failure(IllegalArgumentException("Cannot restrict AOTurbo itself"))
+        }
+        if (!PackageNameValidator.isUserApplicationUid(uid)) {
+            return Result.failure(IllegalArgumentException("Only user app UIDs can be restricted"))
+        }
         val r1 = adbClient.runShell("am set-standby-bucket $packageName working_set")
         if (r1.isFailure) return Result.failure(r1.exceptionOrNull()!!)
         val r2 = adbClient.runShell("appops set $packageName RUN_IN_BACKGROUND allow")
         if (r2.isFailure) return Result.failure(r2.exceptionOrNull()!!)
         val r3 = adbClient.runShell("appops set $packageName RUN_ANY_IN_BACKGROUND allow")
         if (r3.isFailure) return Result.failure(r3.exceptionOrNull()!!)
-        if (PackageNameValidator.isUserApplicationUid(uid)) {
-            val r4 = adbClient.runShell("cmd netpolicy remove restrict-background-blacklist $uid")
-            if (r4.isFailure) return Result.failure(r4.exceptionOrNull()!!)
-        }
+        val r4 = adbClient.runShell("cmd netpolicy remove restrict-background-blacklist $uid")
+        if (r4.isFailure) return Result.failure(r4.exceptionOrNull()!!)
         return Result.success(Unit)
     }
 }

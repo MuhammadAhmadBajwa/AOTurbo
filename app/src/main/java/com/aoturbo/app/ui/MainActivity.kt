@@ -1,11 +1,13 @@
 package com.aoturbo.app.ui
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -54,6 +56,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -70,6 +74,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.aoturbo.app.AOTurboApp
 import com.aoturbo.app.R
 import com.aoturbo.app.core.adb.PairingNotificationHelper
+import com.aoturbo.app.core.security.PackageNameValidator
 import com.aoturbo.app.domain.model.AppDexInfo
 import com.aoturbo.app.ui.components.AppDetailSheet
 import com.aoturbo.app.ui.components.AppDexRow
@@ -113,6 +118,26 @@ fun AOTurboScreen(vm: MainViewModel) {
     var pairPort by remember { mutableStateOf("") }
     var pairCode by remember { mutableStateOf("") }
     var manualPort by remember { mutableStateOf("") }
+
+    DisposableEffect(state.connectionState) {
+        val window = (context as? Activity)?.window
+        if (state.connectionState != ConnectionState.CONNECTED) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
+
+    LaunchedEffect(state.connectionState) {
+        if (state.connectionState == ConnectionState.CONNECTED) {
+            pairCode = ""
+        } else {
+            selectedAppForDetail = null
+        }
+    }
 
     val openDevSettings = {
         val intent = Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
@@ -248,7 +273,11 @@ fun AOTurboScreen(vm: MainViewModel) {
                 onManualPortChange = { manualPort = it },
                 onOpenDevOptions = openDevSettings,
                 onPairViaNotification = onPairViaNotification,
-                onManualPair = { vm.pairDevice(pairPort, pairCode) },
+                onManualPair = {
+                    val code = pairCode
+                    pairCode = ""
+                    vm.pairDevice(pairPort, code)
+                },
                 onAutoConnect = vm::autoConnect,
                 onManualConnect = { vm.connectManual(manualPort) },
                 onOpenOfflineInfo = { showOfflineSheet = true },
@@ -381,7 +410,11 @@ fun AOTurboScreen(vm: MainViewModel) {
                                 protectSensitiveApps = state.protectSensitiveApps,
                                 onRowClick = {
                                     selectedAppForDetail = app
-                                    if (app.isUserApp && !isSelfPackage(app.packageName) && !(state.protectSensitiveApps && app.isProtected)) {
+                                    if (app.isUserApp &&
+                                        PackageNameValidator.isUserApplicationUid(app.uid) &&
+                                        !isSelfPackage(app.packageName) &&
+                                        !(state.protectSensitiveApps && app.isProtected)
+                                    ) {
                                         vm.loadAppPowerInfo(app)
                                     } else {
                                         vm.clearSelectedAppPower()

@@ -34,18 +34,19 @@ class DexOptRepository(
 
         val installedMap = try {
             pm.getInstalledPackages(0).associateBy { it.packageName }
-        } catch (_: Throwable) {
-            emptyMap()
+        } catch (t: Throwable) {
+            return Result.failure(IllegalStateException("Could not query installed packages safely.", t))
         }
 
         val enriched = parsed.map { entry ->
             val pkgInfo = installedMap[entry.packageName]
             val appInfo = pkgInfo?.applicationInfo
-            val isUser = entry.isDataAppPath ||
-                (appInfo != null && (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) == 0)
+            val isUser = appInfo != null &&
+                (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) == 0 &&
+                PackageNameValidator.isUserApplicationUid(appInfo.uid)
 
             val label = try {
-                appInfo?.loadLabel(pm)?.toString()?.takeIf { it.isNotBlank() } ?: entry.packageName
+                sanitizeAppLabel(appInfo?.loadLabel(pm), entry.packageName)
             } catch (_: Throwable) {
                 entry.packageName
             }
@@ -133,5 +134,36 @@ class DexOptRepository(
                 message = msg
             )
         )
+    }
+
+    companion object {
+        private const val MAX_APP_LABEL_LENGTH = 80
+        private val whitespaceCollapseRegex = Regex("\\s+")
+
+        internal fun sanitizeAppLabel(raw: CharSequence?, fallback: String): String {
+            if (raw.isNullOrBlank()) return fallback
+            val sb = StringBuilder(raw.length)
+            for (ch in raw) {
+                val isBidiControl = ch == '\u061C' ||
+                    ch == '\u200E' ||
+                    ch == '\u200F' ||
+                    ch in '\u202A'..'\u202E' ||
+                    ch in '\u2066'..'\u2069'
+                val isLineSep = ch == '\u2028' || ch == '\u2029'
+                if (ch.isISOControl() || isBidiControl || isLineSep) {
+                    if (ch == '\n' || ch == '\r' || ch == '\t' || isLineSep) {
+                        sb.append(' ')
+                    }
+                    continue
+                }
+                sb.append(ch)
+            }
+            val cleaned = sb.toString()
+                .replace(whitespaceCollapseRegex, " ")
+                .trim()
+                .take(MAX_APP_LABEL_LENGTH)
+                .trim()
+            return cleaned.ifEmpty { fallback }
+        }
     }
 }

@@ -1,5 +1,6 @@
 package com.aoturbo.app.ui
 
+import com.aoturbo.app.core.security.PackageNameValidator
 import com.aoturbo.app.domain.model.AppDexInfo
 import com.aoturbo.app.domain.model.AppPowerInfo
 import com.aoturbo.app.domain.model.CompileMode
@@ -54,7 +55,10 @@ data class MainUiState(
         get() {
             val base = when (selectedTab) {
                 FilterTab.UNCOMPILED -> apps.filter {
-                    it.isUserApp && it.status == CompileStatus.VERIFY && (!protectSensitiveApps || !it.isProtected)
+                    it.isUserApp &&
+                        PackageNameValidator.isUserApplicationUid(it.uid) &&
+                        it.status == CompileStatus.VERIFY &&
+                        (!protectSensitiveApps || !it.isProtected)
                 }
                 FilterTab.OPTIMIZED -> apps.filter {
                     it.isUserApp && it.status == CompileStatus.SPEED
@@ -73,7 +77,10 @@ data class MainUiState(
     val userAppsCount: Int get() = apps.count { it.isUserApp }
     val uncompiledUserCount: Int
         get() = apps.count {
-            it.isUserApp && it.status == CompileStatus.VERIFY && (!protectSensitiveApps || !it.isProtected)
+            it.isUserApp &&
+                PackageNameValidator.isUserApplicationUid(it.uid) &&
+                it.status == CompileStatus.VERIFY &&
+                (!protectSensitiveApps || !it.isProtected)
         }
     val profileUserCount: Int get() = apps.count { it.isUserApp && it.status == CompileStatus.SPEED_PROFILE }
     val speedUserCount: Int get() = apps.count { it.isUserApp && it.status == CompileStatus.SPEED }
@@ -89,6 +96,7 @@ data class MainUiState(
     val awakeSleepCandidates: List<AppDexInfo>
         get() = apps.filter {
             it.isUserApp &&
+                PackageNameValidator.isUserApplicationUid(it.uid) &&
                 !isSelfPackage(it.packageName) &&
                 !it.isFavorite &&
                 (!protectSensitiveApps || !it.isProtected) &&
@@ -97,4 +105,4 @@ data class MainUiState(
 }
 
 fun isSelfPackage(packageName: String): Boolean =
-    packageName == "com.aoturbo.app" || packageName.startsWith("com.aoturbo.app.")
+    packageName == "com.aoturbo.app" || packageName == "com.aoturbo.app.debug"

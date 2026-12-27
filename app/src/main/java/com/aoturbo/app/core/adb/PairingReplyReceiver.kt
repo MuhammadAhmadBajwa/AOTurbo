@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 class PairingReplyReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -19,6 +20,10 @@ class PairingReplyReceiver : BroadcastReceiver() {
             }
 
             PairingNotificationHelper.ACTION_REPLY -> {
+                val (active, endpoint) = PairingNotificationHelper.currentSessionState()
+                if (!active) return
+                if (!pairingInFlight.compareAndSet(false, true)) return
+
                 val input = RemoteInput.getResultsFromIntent(intent)
                     ?.getCharSequence(PairingNotificationHelper.KEY_REPLY_TEXT)
                     ?.toString()
@@ -30,8 +35,8 @@ class PairingReplyReceiver : BroadcastReceiver() {
                     try {
                         val parsed = parsePairingInput(
                             raw = input,
-                            autoHost = PairingNotificationHelper.discoveredHost,
-                            autoPort = PairingNotificationHelper.discoveredPort
+                            autoHost = endpoint?.host,
+                            autoPort = endpoint?.port
                         )
                         if (parsed == null) {
                             PairingNotificationHelper.showInputNotification(
@@ -70,6 +75,7 @@ class PairingReplyReceiver : BroadcastReceiver() {
                             )
                         }
                     } finally {
+                        pairingInFlight.set(false)
                         pendingResult.finish()
                     }
                 }
@@ -78,6 +84,8 @@ class PairingReplyReceiver : BroadcastReceiver() {
     }
 
     companion object {
+        private val pairingInFlight = AtomicBoolean(false)
+
         internal fun parsePairingInput(
             raw: String,
             autoHost: String?,

@@ -12,6 +12,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -122,6 +123,9 @@ class LocalAdbManager(
                 val privateKey = KeyFactory.getInstance("RSA").generatePrivate(PKCS8EncodedKeySpec(decrypted))
                 val cert = CertificateFactory.getInstance("X.509")
                     .generateCertificate(ByteArrayInputStream(certFile.readBytes()))
+                if (legacyPlaintextKeyFile.exists()) {
+                    KeystoreVault.secureDelete(legacyPlaintextKeyFile)
+                }
                 return privateKey to cert
             } catch (_: Throwable) {
                 encryptedKeyFile.delete()
@@ -201,7 +205,13 @@ class LocalAdbManager(
                     )
 
                 val (host, port) = discovered
-                val ok = connect(host, port)
+                if (!LocalNetworkGuard.isLocalDeviceHost(host)) {
+                    throw SecurityException(
+                        "Blocked non-local host: AOTurbo only connects to this device."
+                    )
+                }
+                val safeHost = LocalNetworkGuard.canonicalConnectHost(host)
+                val ok = connect(safeHost, port)
                 if (!ok && !isConnected) {
                     throw IllegalStateException("Local Wireless Debugging connection failed on port $port. Pair first if not paired.")
                 }
@@ -322,11 +332,10 @@ class LocalAdbManager(
     }
 
     /**
-     * Discovers `_adb-tls-connect._tcp.` via mDNS while strictly rejecting any service
-     * advertised by another device on the Wi-Fi network.
+     * Discovers `_adb-tls-connect._tcp.` via mDNS while strictly rejecting non-`adb-` services,
+     * non-local responders, and ambiguous multiple local endpoints.
      */
     private suspend fun discoverLocalConnectEndpoint(timeoutMs: Long): Pair<String, Int>? {
-        val localAddresses = LocalNetworkGuard.getAllLocalAddresses()
         val nsd = appContext.getSystemService(Context.NSD_SERVICE) as? NsdManager ?: return null
         val wifiMgr = appContext.applicationContext
             .getSystemService(Context.WIFI_SERVICE) as? WifiManager
@@ -339,43 +348,133 @@ class LocalAdbManager(
             null
         }
 
-        val found = CompletableDeferred<Pair<String, Int>?>()
+        val resolveLock = Any()
+        val resolveQueue = ArrayDeque<Pair<NsdServiceInfo, Boolean>>() // (info, isRetry)
+        var resolveInFlight = false
+        var totalResolveAttempts = 0
+        var discoveryStopped = false
+        val discoveredEndpoints = LinkedHashSet<Pair<String, Int>>()
+        val firstFound = CompletableDeferred<Boolean>()
+        val conflictFound = CompletableDeferred<Boolean>()
+
+        fun drainNext() {
+            val next = synchronized(resolveLock) {
+                if (discoveryStopped || resolveInFlight || resolveQueue.isEmpty() || totalResolveAttempts >= MAX_MDNS_RESOLVE_ATTEMPTS) {
+                    return
+                }
+                resolveInFlight = true
+                totalResolveAttempts++
+                resolveQueue.removeFirst()
+            }
+            val (serviceInfo, isRetry) = next
+            try {
+                @Suppress("DEPRECATION")
+                nsd.resolveService(serviceInfo, object : NsdManager.ResolveListener {
+                    override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) {
+                        synchronized(resolveLock) {
+                            resolveInFlight = false
+                            if (!discoveryStopped &&
+                                errorCode == NsdManager.FAILURE_ALREADY_ACTIVE &&
+                                !isRetry &&
+                                totalResolveAttempts < MAX_MDNS_RESOLVE_ATTEMPTS &&
+                                resolveQueue.size < MAX_MDNS_RESOLVE_QUEUE
+                            ) {
+                                resolveQueue.addLast(info to true)
+                            }
+                        }
+                        drainNext()
+                    }
+
+                    override fun onServiceResolved(info: NsdServiceInfo) {
+                        @Suppress("DEPRECATION")
+                        val host = info.host?.hostAddress
+                        val port = info.port
+                        val freshLocal = LocalNetworkGuard.getAllLocalAddresses()
+                        var isMultiple = false
+                        var isFirst = false
+                        synchronized(resolveLock) {
+                            resolveInFlight = false
+                            if (!discoveryStopped &&
+                                isValidAdbMdnsServiceName(info.serviceName) &&
+                                port in 1..65535 &&
+                                LocalNetworkGuard.isLocalDeviceHost(host, freshLocal)
+                            ) {
+                                val safeHost = LocalNetworkGuard.canonicalConnectHost(host!!)
+                                discoveredEndpoints.add(safeHost to port)
+                                if (discoveredEndpoints.size == 1) {
+                                    isFirst = true
+                                } else if (discoveredEndpoints.size > 1) {
+                                    isMultiple = true
+                                }
+                            }
+                        }
+                        if (isFirst) firstFound.complete(true)
+                        if (isMultiple) conflictFound.complete(true)
+                        drainNext()
+                    }
+                })
+            } catch (_: Throwable) {
+                synchronized(resolveLock) {
+                    resolveInFlight = false
+                }
+                drainNext()
+            }
+        }
+
         val listener = object : NsdManager.DiscoveryListener {
             override fun onDiscoveryStarted(regType: String) {}
             override fun onDiscoveryStopped(serviceType: String) {}
             override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
-                found.complete(null)
+                firstFound.complete(false)
             }
 
             override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {}
             override fun onServiceLost(serviceInfo: NsdServiceInfo) {}
 
             override fun onServiceFound(serviceInfo: NsdServiceInfo) {
-                if (found.isCompleted) return
-                try {
-                    @Suppress("DEPRECATION")
-                    nsd.resolveService(serviceInfo, object : NsdManager.ResolveListener {
-                        override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) {}
-                        override fun onServiceResolved(info: NsdServiceInfo) {
-                            @Suppress("DEPRECATION")
-                            val host = info.host?.hostAddress
-                            val port = info.port
-                            if (port in 1..65535 && LocalNetworkGuard.isLocalDeviceHost(host, localAddresses)) {
-                                found.complete(host!! to port)
-                            }
-                        }
-                    })
-                } catch (_: Throwable) {
+                if (!isValidAdbMdnsServiceName(serviceInfo.serviceName)) return
+                val shouldDrain = synchronized(resolveLock) {
+                    if (discoveryStopped || resolveQueue.size >= MAX_MDNS_RESOLVE_QUEUE || totalResolveAttempts >= MAX_MDNS_RESOLVE_ATTEMPTS) {
+                        false
+                    } else {
+                        resolveQueue.addLast(serviceInfo to false)
+                        !resolveInFlight
+                    }
                 }
+                if (shouldDrain) drainNext()
             }
         }
 
         return try {
+            val startMs = System.currentTimeMillis()
             nsd.discoverServices("_adb-tls-connect._tcp.", NsdManager.PROTOCOL_DNS_SD, listener)
-            withTimeoutOrNull(timeoutMs) { found.await() }
+            val gotFirst = withTimeoutOrNull(timeoutMs) { firstFound.await() } == true
+            if (!gotFirst) return null
+
+            val remainingMs = (timeoutMs - (System.currentTimeMillis() - startMs)).coerceAtLeast(0L)
+            val windowMs = minOf(MDNS_CONFLICT_WINDOW_MS, remainingMs)
+            if (windowMs > 0L) {
+                withTimeoutOrNull(windowMs) { conflictFound.await() }
+            }
+
+            val snapshot = synchronized(resolveLock) {
+                discoveredEndpoints.toList()
+            }
+            if (snapshot.size > 1) {
+                throw IllegalStateException(
+                    "Multiple local Wireless Debugging services detected. Enter the Connect Port manually."
+                )
+            }
+            snapshot.singleOrNull()
+        } catch (se: IllegalStateException) {
+            throw se
         } catch (_: Throwable) {
             null
         } finally {
+            synchronized(resolveLock) {
+                discoveryStopped = true
+                resolveQueue.clear()
+            }
             try {
                 nsd.stopServiceDiscovery(listener)
             } catch (_: Throwable) {
@@ -389,7 +488,6 @@ class LocalAdbManager(
 
     private fun buildLocalOnlyHostCandidates(hostOverride: String?): List<String> {
         val localAddresses = LocalNetworkGuard.getAllLocalAddresses()
-        val list = LinkedHashSet<String>()
         val trimmed = hostOverride?.trim().orEmpty()
         if (trimmed.isNotEmpty()) {
             if (!LocalNetworkGuard.isLocalDeviceHost(trimmed, localAddresses)) {
@@ -397,8 +495,9 @@ class LocalAdbManager(
                     "Blocked non-local host: AOTurbo only connects to this device."
                 )
             }
-            list.add(LocalNetworkGuard.canonicalConnectHost(trimmed))
+            return listOf(LocalNetworkGuard.canonicalConnectHost(trimmed))
         }
+        val list = LinkedHashSet<String>()
         LocalNetworkGuard.getPreferredLocalWifiIp()?.let { list.add(it) }
         list.add("127.0.0.1")
         return list.toList()
@@ -407,5 +506,13 @@ class LocalAdbManager(
     companion object {
         private const val SHELL_COMMAND_TIMEOUT_MS = 180_000L
         private const val MAX_SHELL_OUTPUT_BYTES = 16 * 1024 * 1024 // 16 MB safety ceiling
+        private const val MAX_MDNS_RESOLVE_QUEUE = 16
+        private const val MAX_MDNS_RESOLVE_ATTEMPTS = 32
+        private const val MDNS_CONFLICT_WINDOW_MS = 350L
+
+        internal fun isValidAdbMdnsServiceName(serviceName: String?): Boolean =
+            !serviceName.isNullOrBlank() &&
+                serviceName.startsWith("adb-") &&
+                serviceName.length in 5..128
     }
 }

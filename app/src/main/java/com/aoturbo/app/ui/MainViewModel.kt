@@ -146,7 +146,9 @@ class MainViewModel(
                 }
                 autoConnect()
             } else {
-                val err = res.exceptionOrNull()?.message ?: "Pairing failed"
+                val rawErr = res.exceptionOrNull()?.message ?: "Pairing failed"
+                val cleanCode = codeText.trim()
+                val err = if (cleanCode.isNotEmpty()) rawErr.replace(cleanCode, "******") else rawErr
                 appendLog("Pairing error: $err")
                 _ui.update {
                     it.copy(
@@ -166,6 +168,9 @@ class MainViewModel(
             _ui.update {
                 it.copy(
                     connectionState = ConnectionState.CONNECTING,
+                    apps = emptyList(),
+                    selectedAppPower = null,
+                    storageHealth = null,
                     statusBanner = "Looking for Wireless debugging on this phone…"
                 )
             }
@@ -186,6 +191,9 @@ class MainViewModel(
                 _ui.update {
                     it.copy(
                         connectionState = ConnectionState.DISCONNECTED,
+                        apps = emptyList(),
+                        selectedAppPower = null,
+                        storageHealth = null,
                         statusBanner = "Couldn't find Wireless debugging automatically. Make sure it's turned ON in Step 1, or tap \"Auto-connect didn't find it?\" below."
                     )
                 }
@@ -207,6 +215,9 @@ class MainViewModel(
             _ui.update {
                 it.copy(
                     connectionState = ConnectionState.CONNECTING,
+                    apps = emptyList(),
+                    selectedAppPower = null,
+                    storageHealth = null,
                     statusBanner = "Connecting to $target..."
                 )
             }
@@ -228,6 +239,9 @@ class MainViewModel(
                 _ui.update {
                     it.copy(
                         connectionState = ConnectionState.DISCONNECTED,
+                        apps = emptyList(),
+                        selectedAppPower = null,
+                        storageHealth = null,
                         statusBanner = err
                     )
                 }
@@ -245,6 +259,9 @@ class MainViewModel(
                     connectionState = ConnectionState.DISCONNECTED,
                     selectedSection = HomeSection.APPS,
                     isCompiling = false,
+                    apps = emptyList(),
+                    selectedAppPower = null,
+                    storageHealth = null,
                     statusBanner = "Disconnected safely. Remember to turn Wireless debugging OFF in Settings."
                 )
             }
@@ -347,7 +364,11 @@ class MainViewModel(
 
     fun putUnusedAppsToSleep() {
         val state = _ui.value
-        if (state.connectionState != ConnectionState.CONNECTED || state.isMaintenanceBusy) return
+        if (state.connectionState != ConnectionState.CONNECTED ||
+            state.isMaintenanceBusy ||
+            state.isScanning ||
+            state.isCompiling
+        ) return
         val targets = state.awakeSleepCandidates
         if (targets.isEmpty()) {
             _ui.update { it.copy(maintenanceMessage = "No non-pinned awake apps need sleeping.") }
@@ -359,7 +380,7 @@ class MainViewModel(
             var moved = 0
             val movedPkgs = HashSet<String>()
             for (app in targets) {
-                if (maintenanceRepo.setStandbyBucket(app.packageName, StandbyBucket.RARE).isSuccess) {
+                if (maintenanceRepo.setStandbyBucket(app.packageName, app.uid, StandbyBucket.RARE).isSuccess) {
                     moved++
                     movedPkgs.add(app.packageName)
                 }
@@ -377,8 +398,18 @@ class MainViewModel(
         }
     }
 
+    private fun canModifyAppPower(app: AppDexInfo): Boolean =
+        app.isUserApp &&
+            PackageNameValidator.isUserApplicationUid(app.uid) &&
+            !isSelfPackage(app.packageName) &&
+            !(_ui.value.protectSensitiveApps && app.isProtected)
+
     fun loadAppPowerInfo(app: AppDexInfo) {
-        if (_ui.value.connectionState != ConnectionState.CONNECTED || isSelfPackage(app.packageName)) return
+        if (_ui.value.connectionState != ConnectionState.CONNECTED ||
+            !app.isUserApp ||
+            !PackageNameValidator.isUserApplicationUid(app.uid) ||
+            isSelfPackage(app.packageName)
+        ) return
         _ui.update { it.copy(selectedAppPower = null, isPowerLoading = true) }
         viewModelScope.launch {
             val res = maintenanceRepo.readAppPowerInfo(app.packageName, app.uid)
@@ -394,9 +425,9 @@ class MainViewModel(
     fun clearSelectedAppPower() = _ui.update { it.copy(selectedAppPower = null, isPowerLoading = false) }
 
     fun setAppStandbyBucket(app: AppDexInfo, bucket: StandbyBucket) {
-        if (isSelfPackage(app.packageName) || (_ui.value.protectSensitiveApps && app.isProtected)) return
+        if (!canModifyAppPower(app)) return
         viewModelScope.launch {
-            val res = maintenanceRepo.setStandbyBucket(app.packageName, bucket)
+            val res = maintenanceRepo.setStandbyBucket(app.packageName, app.uid, bucket)
             if (res.isSuccess) {
                 appendLog("Standby bucket: ${app.appName} -> ${bucket.friendlyLabel} (${bucket.cliName})")
                 _ui.update { state ->
@@ -414,9 +445,9 @@ class MainViewModel(
     }
 
     fun setAppBackgroundRestricted(app: AppDexInfo, restricted: Boolean) {
-        if (isSelfPackage(app.packageName) || (_ui.value.protectSensitiveApps && app.isProtected)) return
+        if (!canModifyAppPower(app)) return
         viewModelScope.launch {
-            val res = maintenanceRepo.setBackgroundExecutionRestricted(app.packageName, restricted)
+            val res = maintenanceRepo.setBackgroundExecutionRestricted(app.packageName, app.uid, restricted)
             if (res.isSuccess) {
                 appendLog("Background execution: ${app.appName} -> ${if (restricted) "restricted" else "allowed"}")
                 _ui.update { state ->
@@ -429,10 +460,7 @@ class MainViewModel(
     }
 
     fun setAppBackgroundDataBlocked(app: AppDexInfo, blocked: Boolean) {
-        if (isSelfPackage(app.packageName) ||
-            (_ui.value.protectSensitiveApps && app.isProtected) ||
-            !PackageNameValidator.isUserApplicationUid(app.uid)
-        ) return
+        if (!canModifyAppPower(app)) return
         viewModelScope.launch {
             val res = maintenanceRepo.setBackgroundDataBlocked(app.uid, blocked)
             if (res.isSuccess) {
@@ -447,7 +475,7 @@ class MainViewModel(
     }
 
     fun resetAppPower(app: AppDexInfo) {
-        if (isSelfPackage(app.packageName) || (_ui.value.protectSensitiveApps && app.isProtected)) return
+        if (!canModifyAppPower(app)) return
         viewModelScope.launch {
             val res = maintenanceRepo.resetAppPowerToDefault(app.packageName, app.uid)
             if (res.isSuccess) {
@@ -477,7 +505,9 @@ class MainViewModel(
             _ui.update {
                 it.copy(
                     connectionState = ConnectionState.DISCONNECTED,
+                    apps = emptyList(),
                     selectedAppPower = null,
+                    storageHealth = null,
                     statusBanner = "Wireless debugging disconnected. Reconnect to continue."
                 )
             }
@@ -498,6 +528,7 @@ class MainViewModel(
         val state = _ui.value
         val targets = state.apps.filter {
             it.isUserApp &&
+                PackageNameValidator.isUserApplicationUid(it.uid) &&
                 it.status == CompileStatus.VERIFY &&
                 (!state.protectSensitiveApps || !it.isProtected)
         }

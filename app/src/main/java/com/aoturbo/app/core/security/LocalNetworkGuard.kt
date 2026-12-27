@@ -17,6 +17,7 @@ object LocalNetworkGuard {
             for (ni in interfaces) {
                 if (!ni.isUp) continue
                 for (addr in ni.inetAddresses) {
+                    if (addr.isLinkLocalAddress) continue
                     val raw = addr.hostAddress ?: continue
                     val normalized = normalizeHostLiteral(raw)
                     if (normalized.isNotEmpty()) {
@@ -56,24 +57,31 @@ object LocalNetworkGuard {
     ): Boolean {
         if (host.isNullOrBlank()) return false
         val normalized = normalizeHostLiteral(host)
-        if (normalized.isEmpty()) return false
+        if (normalized.isEmpty() || isIpv6LinkLocal(normalized)) return false
         return normalized in localAddresses
     }
 
     /**
-     * Normalizes a host literal (trims, strips optional IPv6 brackets and zone IDs, lowercases).
-     * Never performs DNS resolution.
+     * Normalizes a host literal (trims, strips optional IPv6 brackets, lowercases).
+     * Rejects any host containing `%` (zone IDs or malformed suffixes) and never performs DNS resolution.
      */
     fun normalizeHostLiteral(host: String): String {
         var s = host.trim().lowercase()
         if (s.startsWith("[") && s.endsWith("]") && s.length > 2) {
             s = s.substring(1, s.length - 1)
         }
-        val zoneIdx = s.indexOf('%')
-        if (zoneIdx >= 0) {
-            s = s.substring(0, zoneIdx)
-        }
+        if (s.contains('%')) return ""
         return s
+    }
+
+    private fun isIpv6LinkLocal(normalized: String): Boolean {
+        if (!normalized.contains(':')) return false
+        val firstHextet = normalized.substringBefore(':')
+        return firstHextet.length == 4 &&
+            (firstHextet.startsWith("fe8") ||
+                firstHextet.startsWith("fe9") ||
+                firstHextet.startsWith("fea") ||
+                firstHextet.startsWith("feb"))
     }
 
     /**

@@ -501,7 +501,7 @@ fun AppDetailSheet(
             }
 
             // Per-App Background Power & Sleep Controls (user apps only, respects Shield!)
-            if (app.isUserApp && isConnected) {
+            if (app.isUserApp && PackageNameValidator.isUserApplicationUid(app.uid) && isConnected) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = extraColors.surfaceSubtle,
