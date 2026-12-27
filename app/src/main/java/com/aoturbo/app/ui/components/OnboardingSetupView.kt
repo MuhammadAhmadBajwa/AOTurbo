@@ -32,6 +32,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,16 +67,23 @@ fun OnboardingSetupView(
     modifier: Modifier = Modifier
 ) {
     val extraColors = LocalAOTurboColors.current
+    val scrollState = rememberScrollState()
     var showDevOptionsTip by remember { mutableStateOf(false) }
     var showManualPair by remember { mutableStateOf(false) }
     var showManualConnect by remember { mutableStateOf(false) }
     val isBusy = state.connectionState == ConnectionState.CONNECTING ||
         state.connectionState == ConnectionState.PAIRING
 
+    LaunchedEffect(state.statusBanner) {
+        if (state.statusBanner.isNotBlank()) {
+            scrollState.animateScrollTo(0)
+        }
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .padding(horizontal = 20.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -301,7 +309,7 @@ fun OnboardingSetupView(
                         OutlinedTextField(
                             value = manualPort,
                             onValueChange = onManualPortChange,
-                            label = { Text("Port (e.g. 41823)") },
+                            label = { Text("Port or IP:Port") },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )

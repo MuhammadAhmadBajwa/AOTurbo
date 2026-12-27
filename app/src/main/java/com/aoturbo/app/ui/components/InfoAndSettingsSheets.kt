@@ -11,11 +11,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,6 +34,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,11 +49,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aoturbo.app.R
+import com.aoturbo.app.core.security.PackageNameValidator
 import com.aoturbo.app.domain.model.AppDexInfo
+import com.aoturbo.app.domain.model.AppPowerInfo
 import com.aoturbo.app.domain.model.CompileMode
 import com.aoturbo.app.domain.model.CompileStatus
+import com.aoturbo.app.domain.model.StandbyBucket
 import com.aoturbo.app.ui.ConnectionState
 import com.aoturbo.app.ui.MainUiState
+import com.aoturbo.app.ui.isSelfPackage
 import com.aoturbo.app.ui.theme.LocalAOTurboColors
 import com.aoturbo.app.ui.theme.SemanticStarGold
 import com.aoturbo.app.ui.theme.TerminalInk
@@ -68,14 +72,17 @@ fun OfflineTrustSheet(
     onDismiss: () -> Unit
 ) {
     val extraColors = LocalAOTurboColors.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -180,16 +187,19 @@ fun OptimizationOptionsSheet(
     onDismiss: () -> Unit
 ) {
     val extraColors = LocalAOTurboColors.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showLogs by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -257,7 +267,11 @@ fun OptimizationOptionsSheet(
                         style = MaterialTheme.typography.titleSmall
                     )
                     Text(
-                        text = "Automatically skips ${state.protectedCount} banking, wallet, authenticator, and security apps.",
+                        text = if (state.protectedCount > 0) {
+                            "Automatically skips ${state.protectedCount} detected banking, wallet, authenticator, and security apps."
+                        } else {
+                            "Automatically skips banking, wallet, authenticator, and security apps."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -353,8 +367,12 @@ fun OptimizationOptionsSheet(
                             Text("No activity logged yet.", fontSize = 11.sp, color = TerminalInk)
                         }
                     } else {
-                        LazyColumn(modifier = Modifier.padding(10.dp)) {
-                            items(state.logs.reversed()) { log ->
+                        Column(
+                            modifier = Modifier
+                                .padding(10.dp)
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            state.logs.reversed().forEach { log ->
                                 Text(
                                     text = log,
                                     fontSize = 10.sp,
@@ -418,11 +436,17 @@ private fun ModeChoiceCard(
 @Composable
 fun AppDetailSheet(
     app: AppDexInfo,
+    powerInfo: AppPowerInfo?,
+    isPowerLoading: Boolean,
     isConnected: Boolean,
     isCompiling: Boolean,
     protectSensitiveApps: Boolean,
     onToggleFavorite: () -> Unit,
     onCompile: () -> Unit,
+    onSetStandbyBucket: (StandbyBucket) -> Unit,
+    onSetBackgroundRestricted: (Boolean) -> Unit,
+    onSetBackgroundDataBlocked: (Boolean) -> Unit,
+    onResetPower: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val extraColors = LocalAOTurboColors.current
@@ -439,13 +463,17 @@ fun AppDetailSheet(
         else SimpleDateFormat("MMM dd, yyyy • HH:mm", Locale.US).format(Date(app.lastUpdateTimeMs))
     }
 
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
                 .padding(horizontal = 24.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -478,6 +506,120 @@ fun AppDetailSheet(
                     MetaRow("Last updated", updatedText)
                     if (app.abi.isNotBlank()) MetaRow("Architecture", app.abi)
                     if (app.isProtected) MetaRow("Protection", "Banking / Security Shield")
+                }
+            }
+
+            // Per-App Background Power & Sleep Controls (user apps only, respects Shield!)
+            if (app.isUserApp && PackageNameValidator.isUserApplicationUid(app.uid) && isConnected) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = extraColors.surfaceSubtle,
+                    border = BorderStroke(1.dp, extraColors.border),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "Background Power & Sleep",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+
+                        val isSelf = isSelfPackage(app.packageName)
+                        if (isSelf) {
+                            Text(
+                                text = "AOTurbo stays unrestricted so background optimization and Wireless Debugging can finish safely.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else if (locked) {
+                            Text(
+                                text = "Protected by Banking & Security Shield — background power controls are locked to keep alerts and security intact.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = extraColors.shield
+                            )
+                        } else if (isPowerLoading) {
+                            Text(
+                                text = "Loading current power settings…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else if (powerInfo != null) {
+                            val buckets = listOf(
+                                StandbyBucket.ACTIVE,
+                                StandbyBucket.WORKING_SET,
+                                StandbyBucket.RARE,
+                                StandbyBucket.RESTRICTED
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                buckets.forEach { bucket ->
+                                    val selected = powerInfo.standbyBucket == bucket
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                                        border = if (selected) null else BorderStroke(1.dp, extraColors.border),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable { onSetStandbyBucket(bucket) }
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.padding(vertical = 7.dp, horizontal = 2.dp)
+                                        ) {
+                                            Text(
+                                                text = bucket.friendlyLabel,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text("Limit background execution", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                                    Text("Stops background jobs when app is closed", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Switch(
+                                    checked = powerInfo.backgroundRunRestricted,
+                                    onCheckedChange = onSetBackgroundRestricted
+                                )
+                            }
+
+                            if (PackageNameValidator.isUserApplicationUid(app.uid)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                        Text("Block background mobile data", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                                        Text("Works normally while open; 0 bytes in background", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Switch(
+                                        checked = powerInfo.backgroundDataBlocked,
+                                        onCheckedChange = onSetBackgroundDataBlocked
+                                    )
+                                }
+                            }
+
+                            TextButton(
+                                onClick = onResetPower,
+                                modifier = Modifier.align(Alignment.End)
+                            ) {
+                                Text("Reset to Android default", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
                 }
             }
 

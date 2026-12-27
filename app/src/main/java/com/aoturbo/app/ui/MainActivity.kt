@@ -1,11 +1,13 @@
 package com.aoturbo.app.ui
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -33,6 +35,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -41,6 +45,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -50,6 +56,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,9 +74,11 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.aoturbo.app.AOTurboApp
 import com.aoturbo.app.R
 import com.aoturbo.app.core.adb.PairingNotificationHelper
+import com.aoturbo.app.core.security.PackageNameValidator
 import com.aoturbo.app.domain.model.AppDexInfo
 import com.aoturbo.app.ui.components.AppDetailSheet
 import com.aoturbo.app.ui.components.AppDexRow
+import com.aoturbo.app.ui.components.MaintenanceScreen
 import com.aoturbo.app.ui.components.OfflineTrustSheet
 import com.aoturbo.app.ui.components.OnboardingSetupView
 import com.aoturbo.app.ui.components.OptimizationHeroCard
@@ -108,6 +118,26 @@ fun AOTurboScreen(vm: MainViewModel) {
     var pairPort by remember { mutableStateOf("") }
     var pairCode by remember { mutableStateOf("") }
     var manualPort by remember { mutableStateOf("") }
+
+    DisposableEffect(state.connectionState) {
+        val window = (context as? Activity)?.window
+        if (state.connectionState != ConnectionState.CONNECTED) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
+
+    LaunchedEffect(state.connectionState) {
+        if (state.connectionState == ConnectionState.CONNECTED) {
+            pairCode = ""
+        } else {
+            selectedAppForDetail = null
+        }
+    }
 
     val openDevSettings = {
         val intent = Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
@@ -186,8 +216,14 @@ fun AOTurboScreen(vm: MainViewModel) {
                 actions = {
                     if (state.connectionState == ConnectionState.CONNECTED) {
                         IconButton(
-                            onClick = vm::scanApps,
-                            enabled = !state.isScanning && !state.isCompiling
+                            onClick = {
+                                if (state.selectedSection == HomeSection.MAINTENANCE) {
+                                    vm.refreshStorageHealth()
+                                } else {
+                                    vm.scanApps()
+                                }
+                            },
+                            enabled = !state.isScanning && !state.isCompiling && !state.isMaintenanceBusy
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Refresh,
@@ -203,6 +239,27 @@ fun AOTurboScreen(vm: MainViewModel) {
                     }
                 }
             )
+        },
+        bottomBar = {
+            if (state.connectionState == ConnectionState.CONNECTED) {
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                    NavigationBarItem(
+                        selected = state.selectedSection == HomeSection.APPS,
+                        onClick = { vm.setSection(HomeSection.APPS) },
+                        icon = { Icon(Icons.AutoMirrored.Filled.List, contentDescription = null) },
+                        label = { Text(HomeSection.APPS.label) }
+                    )
+                    NavigationBarItem(
+                        selected = state.selectedSection == HomeSection.MAINTENANCE,
+                        onClick = {
+                            vm.setSection(HomeSection.MAINTENANCE)
+                            if (state.storageHealth == null) vm.refreshStorageHealth()
+                        },
+                        icon = { Icon(Icons.Default.Build, contentDescription = null) },
+                        label = { Text(HomeSection.MAINTENANCE.label) }
+                    )
+                }
+            }
         }
     ) { padding ->
         if (state.connectionState != ConnectionState.CONNECTED) {
@@ -216,10 +273,22 @@ fun AOTurboScreen(vm: MainViewModel) {
                 onManualPortChange = { manualPort = it },
                 onOpenDevOptions = openDevSettings,
                 onPairViaNotification = onPairViaNotification,
-                onManualPair = { vm.pairDevice(pairPort, pairCode) },
+                onManualPair = {
+                    val code = pairCode
+                    pairCode = ""
+                    vm.pairDevice(pairPort, code)
+                },
                 onAutoConnect = vm::autoConnect,
                 onManualConnect = { vm.connectManual(manualPort) },
                 onOpenOfflineInfo = { showOfflineSheet = true },
+                modifier = Modifier.padding(padding)
+            )
+        } else if (state.selectedSection == HomeSection.MAINTENANCE) {
+            MaintenanceScreen(
+                state = state,
+                onTrimCaches = vm::trimAppCaches,
+                onRunFsTrim = vm::runFsTrim,
+                onPutUnusedAppsToSleep = vm::putUnusedAppsToSleep,
                 modifier = Modifier.padding(padding)
             )
         } else {
@@ -339,7 +408,18 @@ fun AOTurboScreen(vm: MainViewModel) {
                                 isConnected = true,
                                 isCompiling = state.isCompiling,
                                 protectSensitiveApps = state.protectSensitiveApps,
-                                onRowClick = { selectedAppForDetail = app },
+                                onRowClick = {
+                                    selectedAppForDetail = app
+                                    if (app.isUserApp &&
+                                        PackageNameValidator.isUserApplicationUid(app.uid) &&
+                                        !isSelfPackage(app.packageName) &&
+                                        !(state.protectSensitiveApps && app.isProtected)
+                                    ) {
+                                        vm.loadAppPowerInfo(app)
+                                    } else {
+                                        vm.clearSelectedAppPower()
+                                    }
+                                },
                                 onToggleFavorite = { vm.toggleFavorite(app.packageName) },
                                 onCompile = { vm.compileSingle(app) }
                             )
@@ -400,12 +480,21 @@ fun AOTurboScreen(vm: MainViewModel) {
         val latest = state.apps.firstOrNull { it.packageName == chosen.packageName } ?: chosen
         AppDetailSheet(
             app = latest,
+            powerInfo = state.selectedAppPower,
+            isPowerLoading = state.isPowerLoading,
             isConnected = state.connectionState == ConnectionState.CONNECTED,
             isCompiling = state.isCompiling,
             protectSensitiveApps = state.protectSensitiveApps,
             onToggleFavorite = { vm.toggleFavorite(latest.packageName) },
             onCompile = { vm.compileSingle(latest) },
-            onDismiss = { selectedAppForDetail = null }
+            onSetStandbyBucket = { bucket -> vm.setAppStandbyBucket(latest, bucket) },
+            onSetBackgroundRestricted = { restricted -> vm.setAppBackgroundRestricted(latest, restricted) },
+            onSetBackgroundDataBlocked = { blocked -> vm.setAppBackgroundDataBlocked(latest, blocked) },
+            onResetPower = { vm.resetAppPower(latest) },
+            onDismiss = {
+                selectedAppForDetail = null
+                vm.clearSelectedAppPower()
+            }
         )
     }
 }

@@ -48,10 +48,19 @@ is_known_binary_ext() {
   return 1
 }
 
-is_text_file() {
+has_content() {
   local filepath="$1"
-  # Empty files have no leaks; -I treats binary (NUL-containing) files as non-matching.
-  [ -s "$filepath" ] && LC_ALL=C grep -Iq -e . -- "$filepath"
+  [ -s "$filepath" ]
+}
+
+match_line_numbers() {
+  local flags="$1"
+  local pattern="$2"
+  local filepath="$3"
+  LC_ALL=C grep "$flags" -e "$pattern" -- "$filepath" 2>/dev/null \
+    | cut -d: -f1 \
+    | tr '\n' ',' \
+    | sed 's/,$//'
 }
 
 check_filename() {
@@ -66,38 +75,39 @@ scan_file_content() {
   local label="$1"
   local filepath="$2"
   local found=0
+  local lines=""
 
-  if ! is_text_file "$filepath"; then
+  if ! has_content "$filepath"; then
     return 0
   fi
 
-  if grep -En -e "$PATH_RE" -- "$filepath" >/dev/null 2>&1; then
-    fail "Local filesystem/username path detected in ${label}:"
-    grep -En -e "$PATH_RE" -- "$filepath" >&2
+  lines="$(match_line_numbers "-aEn" "$PATH_RE" "$filepath" || true)"
+  if [ -n "$lines" ]; then
+    fail "Local filesystem/username path detected in ${label} (line(s): ${lines}; content redacted)."
     found=1
   fi
 
-  if grep -En -e "$KEY_HEADER_RE" -- "$filepath" >/dev/null 2>&1; then
-    fail "Private key or certificate block detected in ${label}:"
-    grep -En -e "$KEY_HEADER_RE" -- "$filepath" >&2
+  lines="$(match_line_numbers "-aEn" "$KEY_HEADER_RE" "$filepath" || true)"
+  if [ -n "$lines" ]; then
+    fail "Private key or certificate block detected in ${label} (line(s): ${lines}; content redacted)."
     found=1
   fi
 
-  if grep -En -e "$TOKEN_RE" -- "$filepath" >/dev/null 2>&1; then
-    fail "Potential API token or credential detected in ${label}:"
-    grep -En -e "$TOKEN_RE" -- "$filepath" >&2
+  lines="$(match_line_numbers "-aEn" "$TOKEN_RE" "$filepath" || true)"
+  if [ -n "$lines" ]; then
+    fail "Potential API token or credential detected in ${label} (line(s): ${lines}; content redacted)."
     found=1
   fi
 
-  if grep -En -e "$DEVICE_CASE_RE" -- "$filepath" >/dev/null 2>&1; then
-    fail "Potential personal device model/serial detected in ${label}:"
-    grep -En -e "$DEVICE_CASE_RE" -- "$filepath" >&2
+  lines="$(match_line_numbers "-aEn" "$DEVICE_CASE_RE" "$filepath" || true)"
+  if [ -n "$lines" ]; then
+    fail "Potential personal device model/serial detected in ${label} (line(s): ${lines}; content redacted)."
     found=1
   fi
 
-  if grep -Ein -e "$DEVICE_ICASE_RE" -- "$filepath" >/dev/null 2>&1; then
-    fail "Potential personal device serial/IMEI detected in ${label}:"
-    grep -Ein -e "$DEVICE_ICASE_RE" -- "$filepath" >&2
+  lines="$(match_line_numbers "-aEin" "$DEVICE_ICASE_RE" "$filepath" || true)"
+  if [ -n "$lines" ]; then
+    fail "Potential personal device serial/IMEI detected in ${label} (line(s): ${lines}; content redacted)."
     found=1
   fi
 
@@ -122,14 +132,22 @@ check_staged() {
 
   local any_staged=0
   local failed=0
-  local forbidden_list=""
+  local forbidden_files=()
 
   while IFS= read -r -d '' f; do
     [ -z "$f" ] && continue
     any_staged=1
 
     if ! check_filename "$f"; then
-      forbidden_list="${forbidden_list}  - ${f}\n"
+      forbidden_files+=("$f")
+      failed=1
+      continue
+    fi
+
+    local mode
+    mode="$(git ls-files --stage -- "$f" | awk 'NR==1 {print $1}')"
+    if [ "$mode" = "120000" ]; then
+      fail "Staged symlink is not permitted: ${f}"
       failed=1
       continue
     fi
@@ -149,9 +167,12 @@ check_staged() {
     return 0
   fi
 
-  if [ -n "$forbidden_list" ]; then
+  if [ "${#forbidden_files[@]}" -gt 0 ]; then
     fail "Forbidden sensitive, build, or device-specific file(s) staged:"
-    printf "%b" "$forbidden_list" >&2
+    local item
+    for item in "${forbidden_files[@]}"; do
+      printf '  - %s\n' "$item" >&2
+    done
   fi
 
   if [ "$failed" -ne 0 ]; then
@@ -165,13 +186,19 @@ check_staged() {
 
 check_repo() {
   local failed=0
-  local forbidden_list=""
+  local forbidden_files=()
 
   while IFS= read -r -d '' f; do
     [ -z "$f" ] && continue
 
     if ! check_filename "$f"; then
-      forbidden_list="${forbidden_list}  - ${f}\n"
+      forbidden_files+=("$f")
+      failed=1
+      continue
+    fi
+
+    if [ -L "$f" ]; then
+      fail "Tracked symlink is not permitted: ${f}"
       failed=1
       continue
     fi
@@ -184,9 +211,12 @@ check_repo() {
     scan_file_content "$f" "$f" || failed=1
   done < <(git ls-files -z)
 
-  if [ -n "$forbidden_list" ]; then
+  if [ "${#forbidden_files[@]}" -gt 0 ]; then
     fail "Forbidden sensitive, build, or device-specific file(s) tracked in repository:"
-    printf "%b" "$forbidden_list" >&2
+    local item
+    for item in "${forbidden_files[@]}"; do
+      printf '  - %s\n' "$item" >&2
+    done
   fi
 
   if [ "$failed" -ne 0 ]; then
@@ -200,19 +230,29 @@ check_repo() {
 
 check_commit_msg() {
   local msg_file="$1"
+  local mode="${2:-hook}"
   if [ ! -f "$msg_file" ]; then
     fail "Commit message file not found: $msg_file"
     return 1
   fi
 
-  local clean_file
-  clean_file="$(make_temp_file)"
+  local scan_file
+  scan_file="$(make_temp_file)"
+  local subject_file
+  subject_file="$(make_temp_file)"
 
-  # Strip git comment lines
-  grep -v -e '^#' -- "$msg_file" > "$clean_file" || true
+  if [ "$mode" = "raw" ]; then
+    cp "$msg_file" "$scan_file"
+    cp "$msg_file" "$subject_file"
+  else
+    # In git hook mode, discard everything from the scissors line onward, scan the full message
+    # before stripping comment lines, and strip ^# only for subject extraction.
+    sed '/^# -\{24,\} >8 -\{24,\}$/,$d' "$msg_file" > "$scan_file"
+    LC_ALL=C grep -av -e '^#' -- "$scan_file" > "$subject_file" || true
+  fi
 
   local subject
-  subject="$(awk 'NF {print; exit}' "$clean_file")"
+  subject="$(awk 'NF {print; exit}' "$subject_file")"
 
   if [ -z "$subject" ]; then
     fail "Commit message cannot be empty."
@@ -236,13 +276,14 @@ check_commit_msg() {
   fi
 
   # Scan commit message for leaked local paths, tokens, device IDs, or private LAN IPs
-  scan_file_content "commit message" "$clean_file" || failed=1
+  scan_file_content "commit message" "$scan_file" || failed=1
 
   # Match RFC 1918 LAN IPs only on non-version boundaries (avoids false positives like 110.1.2.3)
   local ip_re='(^|[^0-9.])(192\.168\.[0-9]{1,3}\.[0-9]{1,3}|10\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|172\.(1[6-9]|2[0-9]|3[0-1])\.[0-9]{1,3}\.[0-9]{1,3})([^0-9.]|$)'
-  if grep -Eq -e "$ip_re" -- "$clean_file"; then
-    fail "Private LAN IP address detected in commit message:"
-    grep -En -e "$ip_re" -- "$clean_file" >&2
+  local ip_lines
+  ip_lines="$(match_line_numbers "-aEn" "$ip_re" "$scan_file" || true)"
+  if [ -n "$ip_lines" ]; then
+    fail "Private LAN IP address detected in commit message (line(s): ${ip_lines}; content redacted)."
     failed=1
   fi
 
@@ -273,7 +314,7 @@ check_commit_range() {
     [ -z "$sha" ] && continue
     count=$((count + 1))
     git show -s --format=%B "$sha" > "$tmp_msg"
-    if ! check_commit_msg "$tmp_msg"; then
+    if ! check_commit_msg "$tmp_msg" "raw"; then
       fail "Commit ${sha} failed commit-message validation."
       failed=1
     fi

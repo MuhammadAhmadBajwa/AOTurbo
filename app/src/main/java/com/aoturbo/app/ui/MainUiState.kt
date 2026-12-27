@@ -1,14 +1,22 @@
 package com.aoturbo.app.ui
 
+import com.aoturbo.app.core.security.PackageNameValidator
 import com.aoturbo.app.domain.model.AppDexInfo
+import com.aoturbo.app.domain.model.AppPowerInfo
 import com.aoturbo.app.domain.model.CompileMode
 import com.aoturbo.app.domain.model.CompileStatus
+import com.aoturbo.app.domain.model.StorageHealthInfo
 
 enum class ConnectionState {
     DISCONNECTED,
     PAIRING,
     CONNECTING,
     CONNECTED
+}
+
+enum class HomeSection(val label: String) {
+    APPS("Apps"),
+    MAINTENANCE("Maintenance")
 }
 
 enum class FilterTab(val label: String) {
@@ -21,9 +29,11 @@ enum class FilterTab(val label: String) {
 
 data class MainUiState(
     val connectionState: ConnectionState = ConnectionState.DISCONNECTED,
+    val selectedSection: HomeSection = HomeSection.APPS,
     val statusBanner: String = "",
     val isScanning: Boolean = false,
     val isCompiling: Boolean = false,
+    val isThermalPaused: Boolean = false,
     val compileCurrentApp: String = "",
     val compileIndex: Int = 0,
     val compileTotal: Int = 0,
@@ -34,13 +44,21 @@ data class MainUiState(
     val includeSecondaryDex: Boolean = true,
     val protectSensitiveApps: Boolean = true,
     val apps: List<AppDexInfo> = emptyList(),
+    val storageHealth: StorageHealthInfo? = null,
+    val isMaintenanceBusy: Boolean = false,
+    val maintenanceMessage: String = "",
+    val selectedAppPower: AppPowerInfo? = null,
+    val isPowerLoading: Boolean = false,
     val logs: List<String> = emptyList()
 ) {
     val filteredApps: List<AppDexInfo>
         get() {
             val base = when (selectedTab) {
                 FilterTab.UNCOMPILED -> apps.filter {
-                    it.isUserApp && it.status == CompileStatus.VERIFY && (!protectSensitiveApps || !it.isProtected)
+                    it.isUserApp &&
+                        PackageNameValidator.isUserApplicationUid(it.uid) &&
+                        it.status == CompileStatus.VERIFY &&
+                        (!protectSensitiveApps || !it.isProtected)
                 }
                 FilterTab.OPTIMIZED -> apps.filter {
                     it.isUserApp && it.status == CompileStatus.SPEED
@@ -59,7 +77,10 @@ data class MainUiState(
     val userAppsCount: Int get() = apps.count { it.isUserApp }
     val uncompiledUserCount: Int
         get() = apps.count {
-            it.isUserApp && it.status == CompileStatus.VERIFY && (!protectSensitiveApps || !it.isProtected)
+            it.isUserApp &&
+                PackageNameValidator.isUserApplicationUid(it.uid) &&
+                it.status == CompileStatus.VERIFY &&
+                (!protectSensitiveApps || !it.isProtected)
         }
     val profileUserCount: Int get() = apps.count { it.isUserApp && it.status == CompileStatus.SPEED_PROFILE }
     val speedUserCount: Int get() = apps.count { it.isUserApp && it.status == CompileStatus.SPEED }
@@ -72,4 +93,16 @@ data class MainUiState(
                 it.isFavorite && it.status != desired && (!protectSensitiveApps || !it.isProtected)
             }
         }
+    val awakeSleepCandidates: List<AppDexInfo>
+        get() = apps.filter {
+            it.isUserApp &&
+                PackageNameValidator.isUserApplicationUid(it.uid) &&
+                !isSelfPackage(it.packageName) &&
+                !it.isFavorite &&
+                (!protectSensitiveApps || !it.isProtected) &&
+                it.standbyBucket.isAwakeBucket
+        }
 }
+
+fun isSelfPackage(packageName: String): Boolean =
+    packageName == "com.aoturbo.app" || packageName == "com.aoturbo.app.debug"
