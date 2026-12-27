@@ -12,11 +12,13 @@ It connects directly to Android's native **Wireless Debugging** daemon (TLSv1.3 
 
 ## Key Features
 
-- **Direct Local Wireless Debugging:** Built-in RSA-2048 persistent keypair + X.509 certificate in app-private storage, Direct-Reply Notification Pairing Helper (no Split-Screen required), and mDNS auto-discovery with manual IP/port fallback.
+- **Direct Local Wireless Debugging:** Built-in RSA-2048 persistent keypair encrypted at rest with **Android Keystore AES-256-GCM**, Direct-Reply Notification Pairing Helper (`VISIBILITY_SECRET`, `FLAG_LOCAL_ONLY`, no Split-Screen required), and hardened mDNS auto-discovery with manual IP/port fallback.
 - **Live ART Compilation Audit:** Parses `dumpsys package dexopt` across all ABIs (`arm64-v8a`, `armeabi-v7a`, `x86_64`) and highlights newly updated apps that reverted to `verify`.
-- **On-Device Compilation:** Runs `cmd package compile` (`speed` or `speed-profile`) with optional `--secondary-dex` support.
+- **Background-Safe On-Device Compilation:** Runs `cmd package compile` (`speed` or `speed-profile`) with optional `--secondary-dex` support via a `specialUse` Foreground Service (`OptimizationForegroundService`).
+- **Storage Maintenance:** Live `/data` storage health and PSI I/O readout, safe temporary cache trimming (`pm trim-caches`), flash storage trim (`sm fstrim`), and batch **Put Unused Apps to Sleep**.
+- **Per-App Background Power Controls:** Reversible standby bucket selection, `appops` background execution limits, `cmd netpolicy` background mobile data blocking (multi-user safe), and one-tap reset to Android defaults.
 - **Thermal Guard:** Combines battery temperature and Android `PowerManager` thermal status to automatically pause batch runs if the device gets warm.
-- **Sensitive App Shield:** Automatically locks banking, wallet, authenticator, password manager, and device-security apps from batch operations by default.
+- **Sensitive App Shield:** Automatically locks banking, wallet, authenticator, password manager, and device-security apps from batch compilation and power restrictions by default.
 
 ---
 
@@ -36,9 +38,9 @@ AOTurbo follows **Modern Android Development (MAD)** layered architecture:
 
 - `core/adb`: Wireless Debugging transport (`AdbClient`, `LocalAdbManager`, `PairingNotificationHelper`, `PairingReplyReceiver`)
 - `core/thermal`: Universal device thermal monitor (`ThermalMonitor`)
-- `core/security`: Generic sensitive-app protection policy (`ProtectedAppPolicy`)
-- `domain/`: Pure Kotlin models and unit-tested `DexOptOutputParser`
-- `data/`: `DexOptRepository` and `UserPreferencesStore`
+- `core/security`: Keystore AES-256-GCM vault (`KeystoreVault`), local-only host guard (`LocalNetworkGuard`), allowlist validator (`PackageNameValidator`), and sensitive-app policy (`ProtectedAppPolicy`)
+- `domain/`: Pure Kotlin models and unit-tested `DexOptOutputParser` / `MaintenanceOutputParser`
+- `data/`: `DexOptRepository`, `MaintenanceRepository`, `UserPreferencesStore`, `BatchOptimizationCoordinator`, and `OptimizationForegroundService`
 - `di/`: Manual dependency container (`AppContainer`)
 - `ui/`: Jetpack Compose Material 3 UI, `MainViewModel`, `MainUiState`, and dynamic theme
 
@@ -94,8 +96,10 @@ Contributions are welcome! Please read our guidelines before opening a Pull Requ
 
 ## Privacy & Security
 
-- 100% local on-device execution; makes zero external network requests and collects zero telemetry.
+- 100% local on-device execution; `LocalNetworkGuard` strictly blocks non-local hosts, zone-ID suffixes, and link-local IPv6 addresses. Makes zero external network requests and collects zero telemetry.
+- Persistent ADB private key encrypted at rest via Android Keystore AES-256-GCM; onboarding/pairing screens enforce `FLAG_SECURE`.
 - Does not require root, unlocked bootloader, or Accessibility Services.
+- See [THREAT-MODEL.md](THREAT-MODEL.md) and [SECURITY.md](SECURITY.md) for security invariants and vulnerability reporting.
 - Always toggle **Wireless debugging** OFF in Developer Options when finished optimizing.
 
 ---

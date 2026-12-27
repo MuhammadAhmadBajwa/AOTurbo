@@ -3,6 +3,13 @@
 -keep class org.conscrypt.** { *; }
 -keep class org.bouncycastle.** { *; }
 
+# Strip debug/verbose logging in release builds so third-party internals never leak to logcat
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+}
+
 -dontwarn io.github.muntashirakon.**
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
