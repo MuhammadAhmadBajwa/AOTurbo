@@ -45,7 +45,7 @@ object PairingNotificationHelper {
     private var sessionGeneration: Long = 0L
     private var isSessionActive: Boolean = false
     private var endpointConflictDetected: Boolean = false
-    private val resolvedLocalEndpoints = LinkedHashSet<PairingEndpoint>()
+    private val activeLocalServices = LinkedHashMap<String, PairingEndpoint>()
 
     private var nsdManager: NsdManager? = null
     private var discoveryListener: NsdManager.DiscoveryListener? = null
@@ -63,7 +63,7 @@ object PairingNotificationHelper {
             isSessionActive = true
             discoveredEndpoint = null
             endpointConflictDetected = false
-            resolvedLocalEndpoints.clear()
+            activeLocalServices.clear()
             sessionGeneration
         }
 
@@ -82,7 +82,7 @@ object PairingNotificationHelper {
             sessionGeneration++
             discoveredEndpoint = null
             endpointConflictDetected = false
-            resolvedLocalEndpoints.clear()
+            activeLocalServices.clear()
             stopMdnsDiscoveryLocked()
         }
         cancelReplyPendingIntent(appCtx)
@@ -184,13 +184,14 @@ object PairingNotificationHelper {
                                     if (port in 1..65535 && LocalNetworkGuard.isLocalDeviceHost(host, freshLocal)) {
                                         val safeHost = LocalNetworkGuard.canonicalConnectHost(host!!)
                                         val ep = PairingEndpoint(safeHost, port)
-                                        resolvedLocalEndpoints.add(ep)
-                                        if (resolvedLocalEndpoints.size > 1) {
+                                        activeLocalServices[info.serviceName] = ep
+                                        val distinctEndpoints = activeLocalServices.values.toSet()
+                                        if (distinctEndpoints.size > 1) {
                                             endpointConflictDetected = true
                                             discoveredEndpoint = null
                                             notifyTitle = "Multiple Pairing Services Detected"
                                             notifyBody = "Enter 'port code' manually for safety."
-                                        } else if (!endpointConflictDetected) {
+                                        } else if (!endpointConflictDetected && distinctEndpoints.size == 1) {
                                             discoveredEndpoint = ep
                                             notifyTitle = "Pairing Port Found ($port)!"
                                             notifyBody = "Tap 'Enter Code' below and enter ONLY the 6-digit pairing code."
@@ -224,7 +225,25 @@ object PairingNotificationHelper {
                 }
 
                 override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {}
-                override fun onServiceLost(serviceInfo: NsdServiceInfo) {}
+                override fun onServiceLost(serviceInfo: NsdServiceInfo) {
+                    var resetNotification = false
+                    synchronized(stateLock) {
+                        if (isSessionActive && sessionGeneration == myGen && discoveryListener === listener) {
+                            val removed = activeLocalServices.remove(serviceInfo.serviceName)
+                            if (removed != null && !endpointConflictDetected && activeLocalServices.isEmpty()) {
+                                discoveredEndpoint = null
+                                resetNotification = true
+                            }
+                        }
+                    }
+                    if (resetNotification) {
+                        showInputNotification(
+                            context = context,
+                            title = "AOTurbo Pairing Ready",
+                            body = "Open Wireless debugging → Pair with pairing code, then pull down and reply 'port code' (or just 'code' once auto-detected)."
+                        )
+                    }
+                }
 
                 override fun onServiceFound(serviceInfo: NsdServiceInfo) {
                     if (!LocalAdbManager.isValidAdbMdnsServiceName(serviceInfo.serviceName)) return

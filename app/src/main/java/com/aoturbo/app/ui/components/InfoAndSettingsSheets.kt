@@ -15,8 +15,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,6 +34,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -73,8 +72,10 @@ fun OfflineTrustSheet(
     onDismiss: () -> Unit
 ) {
     val extraColors = LocalAOTurboColors.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface
     ) {
         Column(
@@ -186,10 +187,12 @@ fun OptimizationOptionsSheet(
     onDismiss: () -> Unit
 ) {
     val extraColors = LocalAOTurboColors.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showLogs by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface
     ) {
         Column(
@@ -364,8 +367,12 @@ fun OptimizationOptionsSheet(
                             Text("No activity logged yet.", fontSize = 11.sp, color = TerminalInk)
                         }
                     } else {
-                        LazyColumn(modifier = Modifier.padding(10.dp)) {
-                            items(state.logs.reversed()) { log ->
+                        Column(
+                            modifier = Modifier
+                                .padding(10.dp)
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            state.logs.reversed().forEach { log ->
                                 Text(
                                     text = log,
                                     fontSize = 10.sp,
@@ -456,8 +463,10 @@ fun AppDetailSheet(
         else SimpleDateFormat("MMM dd, yyyy • HH:mm", Locale.US).format(Date(app.lastUpdateTimeMs))
     }
 
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface
     ) {
         Column(
