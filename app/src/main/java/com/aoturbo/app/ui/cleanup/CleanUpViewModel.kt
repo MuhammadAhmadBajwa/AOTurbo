@@ -67,8 +67,7 @@ class CleanUpViewModel(
     /** Puts the ticked apps to sleep. The rules are asked again for each, because the list may be old. */
     fun putToSleep(apps: List<AppDexInfo>) {
         if (!isFree()) return
-        val settings = preferences.settings.value
-        val rules = AppRules(settings.protectSensitiveApps, settings.compileMode)
+        val rules = currentRules()
         val current = catalog.state.value.apps.associateBy { it.packageName }
         val targets = apps.mapNotNull { current[it.packageName] }.filter(rules::maySleep)
         if (targets.isEmpty()) return
@@ -89,7 +88,12 @@ class CleanUpViewModel(
         if (!isFree()) return
         _ui.update { it.copy(isChangingSleep = true) }
         viewModelScope.launch {
-            val stillAsleep = _ui.value.sleptApps.filterNot { changeBucket(it.packageName, it.uid, it.before) }
+            // An app that was protected in the meantime is left alone. It wakes up when it is opened.
+            val rules = currentRules()
+            val allowed = catalog.state.value.apps.filter(rules::mayChangePower).map { it.packageName }.toSet()
+            val stillAsleep = _ui.value.sleptApps
+                .filter { it.packageName in allowed }
+                .filterNot { changeBucket(it.packageName, it.uid, it.before) }
             log.add("Woke the apps again")
             _ui.update { it.copy(isChangingSleep = false, sleptApps = stillAsleep) }
         }
@@ -117,6 +121,9 @@ class CleanUpViewModel(
             refresh()
         }
     }
+
+    private fun currentRules(): AppRules =
+        preferences.settings.value.let { AppRules(it.protectSensitiveApps, it.compileMode) }
 
     private fun isFree(): Boolean = connection.isConnected &&
         !batchCoordinator.run.value.isRunning &&

@@ -64,6 +64,11 @@ class MainActivity : ComponentActivity() {
         mainViewModel.onReturned()
     }
 
+    override fun onPause() {
+        setupViewModel.onLeft()
+        super.onPause()
+    }
+
     /** Pairing codes and ports can be on screen as long as there is no connection. Set before anything is drawn. */
     private fun hideFromScreenshotsUntilConnected() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)

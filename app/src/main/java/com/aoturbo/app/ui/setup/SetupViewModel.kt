@@ -20,6 +20,7 @@ import com.aoturbo.app.domain.setup.GuideGoal
 import com.aoturbo.app.domain.setup.PhoneMaker
 import com.aoturbo.app.domain.setup.SwitchState
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -56,6 +57,8 @@ class SetupViewModel(
     private val saved: SavedStateHandle
 ) : ViewModel() {
     private var attempt: Job? = null
+    private var isInFront = false
+    private var wirelessLastSeen = SwitchState.UNKNOWN
     private val isPaired: Boolean get() = preferences.settings.value.isPaired
 
     private val _ui = MutableStateFlow(
@@ -78,6 +81,7 @@ class SetupViewModel(
                         news = if (wifiCameBack) SetupNews.WIFI_CONNECTED else state.news
                     )
                 }
+                noticeWirelessDebugging(now.wirelessDebugging)
             }
             .launchIn(viewModelScope)
 
@@ -95,6 +99,23 @@ class SetupViewModel(
         val isOn = readinessMonitor.read().wirelessDebugging == SwitchState.ON
         if (!isOn || connection.isConnected || pendingGoal != null) return
         attempt = viewModelScope.launch { connection.connect(quietly = !isPaired) }
+    }
+
+    /**
+     * Someone who switches Wireless debugging on from the quick settings panel, or in the settings on
+     * their own, doesn't have to press Connect as well. Only on Home, and only while AOTurbo is in front.
+     */
+    private fun noticeWirelessDebugging(now: SwitchState) {
+        if (!isInFront) return
+        val wentOn = wirelessLastSeen == SwitchState.OFF && now == SwitchState.ON
+        wirelessLastSeen = now
+        if (!wentOn || !isPaired || _ui.value.step != null || pendingGoal != null || connection.isConnected) return
+        stopAttempt()
+        attempt = viewModelScope.launch {
+            // On a new network Android switches it off again and asks first.
+            delay(SETTLE_MS)
+            if (readinessMonitor.read().wirelessDebugging == SwitchState.ON) connection.connect()
+        }
     }
 
     // Pages
@@ -137,7 +158,9 @@ class SetupViewModel(
 
     /** Called every time AOTurbo comes to the front, whether by itself, by the notification or by hand. */
     fun onReturned(areNotificationsOn: Boolean) {
+        isInFront = true
         _ui.update { it.copy(areNotificationsOn = areNotificationsOn) }
+        noticeWirelessDebugging(readinessMonitor.read().wirelessDebugging)
         val goal = pendingGoal ?: return
         pendingGoal = null
         val isReached = guide.guide.value?.isReached == true || goal.isReached(readinessMonitor.read())
@@ -145,6 +168,10 @@ class SetupViewModel(
         guide.stop()
 
         follow(SetupFlow.afterVisit(goal, isReached, wasCodeRefused, isPaired))
+    }
+
+    fun onLeft() {
+        isInFront = false
     }
 
     private fun follow(move: SetupMove) = when (move) {
@@ -236,6 +263,7 @@ class SetupViewModel(
         }
 
     companion object {
+        private const val SETTLE_MS = 1_000L
         private const val KEY_STEP = "setup_step"
         private const val KEY_GOAL = "setup_goal"
 
