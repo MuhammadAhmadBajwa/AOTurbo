@@ -2,7 +2,6 @@ package com.aoturbo.app.core.security
 
 import com.aoturbo.app.core.adb.LocalAdbManager
 import com.aoturbo.app.data.repository.DexOptRepository
-import com.aoturbo.app.ui.isSelfPackage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

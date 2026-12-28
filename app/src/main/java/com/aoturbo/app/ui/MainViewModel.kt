@@ -3,582 +3,214 @@ package com.aoturbo.app.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import com.aoturbo.app.core.adb.AdbClient
-import com.aoturbo.app.core.security.LocalNetworkGuard
-import com.aoturbo.app.core.security.PackageNameValidator
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.aoturbo.app.core.device.DeviceReadinessMonitor
+import com.aoturbo.app.core.device.StorageReader
 import com.aoturbo.app.core.thermal.ThermalMonitor
+import com.aoturbo.app.data.connection.ConnectionState
+import com.aoturbo.app.data.connection.DeviceConnection
+import com.aoturbo.app.data.log.ActivityLog
 import com.aoturbo.app.data.preferences.UserPreferencesStore
-import com.aoturbo.app.data.repository.DexOptRepository
-import com.aoturbo.app.data.repository.MaintenanceRepository
+import com.aoturbo.app.data.repository.AppCatalog
+import com.aoturbo.app.data.repository.InstalledAppsRepository
 import com.aoturbo.app.data.service.BatchOptimizationCoordinator
 import com.aoturbo.app.di.AppContainer
 import com.aoturbo.app.domain.model.AppDexInfo
 import com.aoturbo.app.domain.model.CompileMode
-import com.aoturbo.app.domain.model.CompileStatus
-import com.aoturbo.app.domain.model.StandbyBucket
+import com.aoturbo.app.domain.model.InstalledApp
+import com.aoturbo.app.domain.model.StorageSpace
+import com.aoturbo.app.domain.model.ThemeChoice
+import com.aoturbo.app.ui.apps.AppFilter
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import kotlinx.coroutines.withContext
 
+/**
+ * State and actions of Home, Apps and Settings. The lasting state lives in `data`; this class joins it
+ * into one [MainUiState] and asks [MainUiState.rules] before it lets anything change an app.
+ */
 class MainViewModel(
-    private val adbClient: AdbClient,
-    private val repo: DexOptRepository,
-    private val maintenanceRepo: MaintenanceRepository,
+    private val connection: DeviceConnection,
+    private val catalog: AppCatalog,
     private val batchCoordinator: BatchOptimizationCoordinator,
-    private val prefsStore: UserPreferencesStore,
-    private val thermalMonitor: ThermalMonitor
+    private val preferences: UserPreferencesStore,
+    private val installedApps: InstalledAppsRepository,
+    private val storageReader: StorageReader,
+    private val thermalMonitor: ThermalMonitor,
+    private val readinessMonitor: DeviceReadinessMonitor,
+    private val activityLog: ActivityLog
 ) : ViewModel() {
 
-    private val _ui = MutableStateFlow(
-        MainUiState(
-            connectionState = if (adbClient.isAdbConnected) ConnectionState.CONNECTED else ConnectionState.DISCONNECTED,
-            batteryTempC = thermalMonitor.readSnapshot().batteryTempC,
-            compileMode = prefsStore.getCompileMode(),
-            includeSecondaryDex = prefsStore.getIncludeSecondaryDex(),
-            protectSensitiveApps = prefsStore.getProtectSensitiveApps()
-        )
+    /** What only the screens care about: the list filter, and values that are read again on every visit. */
+    private data class Local(
+        val filter: AppFilter = AppFilter.UNOPTIMIZED,
+        val searchQuery: String = "",
+        val storage: StorageSpace? = null,
+        val installedApps: List<InstalledApp> = emptyList(),
+        val batteryTempC: Float = 0f
     )
-    val ui: StateFlow<MainUiState> = _ui.asStateFlow()
 
-    private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.US)
+    private val local = MutableStateFlow(
+        Local(storage = storageReader.read(), batteryTempC = thermalMonitor.readSnapshot().batteryTempC)
+    )
+
+    private val initialState = MainUiState(
+        connection = connection.state.value,
+        readiness = readinessMonitor.read(),
+        catalog = catalog.state.value,
+        run = batchCoordinator.run.value,
+        settings = preferences.settings.value,
+        storage = local.value.storage,
+        batteryTempC = local.value.batteryTempC
+    )
+
+    val ui: StateFlow<MainUiState> = combine(
+        combine(connection.state, readinessMonitor.changes) { state, readiness -> state to readiness },
+        combine(catalog.state, batchCoordinator.run) { apps, run -> apps to run },
+        preferences.settings,
+        local,
+        activityLog.entries
+    ) { (connectionState, readiness), (apps, run), settings, own, log ->
+        MainUiState(
+            connection = connectionState,
+            readiness = readiness,
+            catalog = apps,
+            run = run,
+            settings = settings,
+            storage = own.storage,
+            installedApps = own.installedApps,
+            batteryTempC = if (run.isRunning) run.batteryTempC else own.batteryTempC,
+            filter = own.filter,
+            searchQuery = own.searchQuery,
+            log = log
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_DELAY_MS), initialState)
 
     init {
+        // Every new connection starts with a check, so the lists never show an old state.
+        connection.state
+            .distinctUntilChangedBy { it == ConnectionState.CONNECTED }
+            .filter { it == ConnectionState.CONNECTED }
+            .onEach { if (!catalog.state.value.isLoaded) catalog.check() }
+            .launchIn(viewModelScope)
+
+        // Optimizing takes storage, so the number on Home is read again when a run is over.
+        batchCoordinator.run
+            .map { it.isRunning }
+            .distinctUntilChangedBy { it }
+            .onEach { refreshPhone() }
+            .launchIn(viewModelScope)
+    }
+
+    /** Called every time AOTurbo comes to the front. Things may have changed in the meantime. */
+    fun onReturned() {
+        connection.checkAlive()
+        refreshPhone()
         viewModelScope.launch {
-            batchCoordinator.progress.collect { p ->
-                _ui.update { state ->
-                    state.copy(
-                        isCompiling = p.isRunning,
-                        isThermalPaused = p.isThermalPaused,
-                        compileCurrentApp = p.currentAppName,
-                        compileIndex = p.currentIndex,
-                        compileTotal = p.totalCount,
-                        batteryTempC = if (p.batteryTempC > 0f) p.batteryTempC else state.batteryTempC,
-                        statusBanner = if (p.statusText.isNotBlank()) p.statusText else state.statusBanner
-                    )
-                }
-            }
-        }
-
-        viewModelScope.launch {
-            batchCoordinator.outcomes.collect { outcome ->
-                _ui.update { state ->
-                    state.copy(
-                        apps = state.apps.map { item ->
-                            if (item.packageName == outcome.packageName) {
-                                item.copy(status = outcome.newStatus, rawStatus = outcome.newRawStatus)
-                            } else {
-                                item
-                            }
-                        }
-                    )
-                }
-            }
-        }
-
-        viewModelScope.launch {
-            batchCoordinator.logEvents.collect { msg -> appendLog(msg) }
+            val apps = installedApps.readUserApps()
+            local.update { it.copy(installedApps = apps) }
         }
     }
 
-    private fun appendLog(msg: String) {
-        val entry = "[${timeFmt.format(Date())}] $msg"
-        _ui.update { state -> state.copy(logs = (state.logs + entry).takeLast(100)) }
+    fun setFilter(filter: AppFilter) = local.update { it.copy(filter = filter) }
+
+    fun setSearchQuery(query: String) = local.update { it.copy(searchQuery = query) }
+
+    fun checkAgain() {
+        if (batchCoordinator.run.value.isRunning) return
+        batchCoordinator.dismissResult()
+        refreshPhone()
+        viewModelScope.launch { catalog.check() }
     }
 
-    fun setSection(section: HomeSection) = _ui.update { it.copy(selectedSection = section) }
-    fun setTab(tab: FilterTab) = _ui.update { it.copy(selectedTab = tab) }
-    fun setSearchQuery(query: String) = _ui.update { it.copy(searchQuery = query) }
+    fun optimizeUnoptimized() = optimize(currentState().unoptimizedApps)
 
-    fun setCompileMode(mode: CompileMode) {
-        prefsStore.setCompileMode(mode)
-        _ui.update { it.copy(compileMode = mode) }
+    fun optimizePartial() = optimize(currentState().partialApps)
+
+    fun retryRefused() {
+        val refused = batchCoordinator.run.value.failed.map { it.packageName }.toSet()
+        optimize(catalog.state.value.apps.filter { it.packageName in refused })
     }
 
-    fun setIncludeSecondaryDex(enabled: Boolean) {
-        prefsStore.setIncludeSecondaryDex(enabled)
-        _ui.update { it.copy(includeSecondaryDex = enabled) }
-    }
+    fun compileSingle(app: AppDexInfo) = optimize(listOf(app))
 
-    fun setProtectSensitiveApps(enabled: Boolean) {
-        prefsStore.setProtectSensitiveApps(enabled)
-        _ui.update { it.copy(protectSensitiveApps = enabled) }
-    }
-
-    fun toggleFavorite(packageName: String) {
-        val updated = prefsStore.toggleFavorite(packageName)
-        _ui.update { state ->
-            state.copy(apps = state.apps.map { it.copy(isFavorite = it.packageName in updated) })
-        }
-    }
-
-    fun pairDevice(portOrHostPort: String, codeText: String) {
-        if (_ui.value.connectionState == ConnectionState.PAIRING ||
-            _ui.value.connectionState == ConnectionState.CONNECTING
-        ) return
-        val (host, port) = LocalNetworkGuard.parseHostAndPort(portOrHostPort)
-        if (port == null || port !in 1..65535) {
-            appendLog("Invalid pairing port: $portOrHostPort")
-            _ui.update { it.copy(statusBanner = "Enter a valid pairing port (e.g. 37123).") }
-            return
-        }
-        viewModelScope.launch {
-            val target = "${host ?: (adbClient.getLocalWifiIp() ?: "127.0.0.1")}:$port"
-            _ui.update {
-                it.copy(
-                    connectionState = ConnectionState.PAIRING,
-                    statusBanner = "Pairing with $target..."
-                )
-            }
-            appendLog("Pairing with $target...")
-            val res = adbClient.pairLocal(port, codeText, host)
-            if (res.isSuccess) {
-                appendLog("Pairing succeeded! Auto-connecting...")
-                _ui.update {
-                    it.copy(
-                        connectionState = ConnectionState.DISCONNECTED,
-                        statusBanner = "Paired! Connecting..."
-                    )
-                }
-                autoConnect()
-            } else {
-                val rawErr = res.exceptionOrNull()?.message ?: "Pairing failed"
-                val cleanCode = codeText.trim()
-                val err = if (cleanCode.isNotEmpty()) rawErr.replace(cleanCode, "******") else rawErr
-                appendLog("Pairing error: $err")
-                _ui.update {
-                    it.copy(
-                        connectionState = ConnectionState.DISCONNECTED,
-                        statusBanner = "Pairing failed: $err"
-                    )
-                }
-            }
-        }
-    }
-
-    fun autoConnect() {
-        if (_ui.value.connectionState == ConnectionState.PAIRING ||
-            _ui.value.connectionState == ConnectionState.CONNECTING
-        ) return
-        viewModelScope.launch {
-            _ui.update {
-                it.copy(
-                    connectionState = ConnectionState.CONNECTING,
-                    apps = emptyList(),
-                    selectedAppPower = null,
-                    storageHealth = null,
-                    statusBanner = "Looking for Wireless debugging on this phone…"
-                )
-            }
-            appendLog("Attempting local Wireless Debugging auto-connect...")
-            val res = adbClient.autoConnectLocal(timeoutMs = 8000L)
-            if (res.isSuccess) {
-                appendLog("Connected via Wireless Debugging!")
-                _ui.update {
-                    it.copy(
-                        connectionState = ConnectionState.CONNECTED,
-                        statusBanner = ""
-                    )
-                }
-                scanApps()
-            } else {
-                val err = res.exceptionOrNull()?.message ?: "Could not connect automatically."
-                appendLog("Auto-connect error: $err")
-                _ui.update {
-                    it.copy(
-                        connectionState = ConnectionState.DISCONNECTED,
-                        apps = emptyList(),
-                        selectedAppPower = null,
-                        storageHealth = null,
-                        statusBanner = "Couldn't find Wireless debugging automatically. Make sure it's turned ON in Step 1, or tap \"Auto-connect didn't find it?\" below."
-                    )
-                }
-            }
-        }
-    }
-
-    fun connectManual(portOrHostPort: String) {
-        if (_ui.value.connectionState == ConnectionState.PAIRING ||
-            _ui.value.connectionState == ConnectionState.CONNECTING
-        ) return
-        val (host, port) = LocalNetworkGuard.parseHostAndPort(portOrHostPort)
-        if (port == null || port !in 1..65535) {
-            _ui.update { it.copy(statusBanner = "Enter a valid Connect Port (or IP:Port).") }
-            return
-        }
-        viewModelScope.launch {
-            val target = "${host ?: (adbClient.getLocalWifiIp() ?: "127.0.0.1")}:$port"
-            _ui.update {
-                it.copy(
-                    connectionState = ConnectionState.CONNECTING,
-                    apps = emptyList(),
-                    selectedAppPower = null,
-                    storageHealth = null,
-                    statusBanner = "Connecting to $target..."
-                )
-            }
-            appendLog("Connecting to $target...")
-            val res = adbClient.connectManual(port, host)
-            if (res.isSuccess) {
-                val addr = res.getOrThrow()
-                appendLog("Connected to $addr!")
-                _ui.update {
-                    it.copy(
-                        connectionState = ConnectionState.CONNECTED,
-                        statusBanner = ""
-                    )
-                }
-                scanApps()
-            } else {
-                val err = res.exceptionOrNull()?.message ?: "Manual connect failed"
-                appendLog("Manual connect error: $err")
-                _ui.update {
-                    it.copy(
-                        connectionState = ConnectionState.DISCONNECTED,
-                        apps = emptyList(),
-                        selectedAppPower = null,
-                        storageHealth = null,
-                        statusBanner = err
-                    )
-                }
-            }
-        }
-    }
-
-    fun disconnect() {
-        batchCoordinator.cancelBatch()
-        viewModelScope.launch {
-            adbClient.disconnectLocal()
-            appendLog("Disconnected.")
-            _ui.update {
-                it.copy(
-                    connectionState = ConnectionState.DISCONNECTED,
-                    selectedSection = HomeSection.APPS,
-                    isCompiling = false,
-                    apps = emptyList(),
-                    selectedAppPower = null,
-                    storageHealth = null,
-                    statusBanner = "Disconnected safely. Remember to turn Wireless debugging OFF in Settings."
-                )
-            }
-        }
-    }
-
-    fun scanApps() {
-        if (_ui.value.connectionState != ConnectionState.CONNECTED) {
-            _ui.update { it.copy(statusBanner = "Connect to Wireless Debugging first.") }
-            return
-        }
-        if (_ui.value.isScanning) return
-        viewModelScope.launch {
-            _ui.update {
-                it.copy(
-                    isScanning = true,
-                    batteryTempC = thermalMonitor.readSnapshot().batteryTempC
-                )
-            }
-            val res = repo.scanApps()
-            if (res.isSuccess) {
-                val list = res.getOrThrow()
-                val verifyUser = list.count {
-                    it.isUserApp && it.status == CompileStatus.VERIFY &&
-                        (!_ui.value.protectSensitiveApps || !it.isProtected)
-                }
-                appendLog("Scan complete: ${list.size} packages ($verifyUser uncompiled user apps).")
-                _ui.update {
-                    it.copy(
-                        isScanning = false,
-                        apps = list,
-                        batteryTempC = thermalMonitor.readSnapshot().batteryTempC
-                    )
-                }
-                refreshStorageHealth()
-            } else {
-                val err = res.exceptionOrNull()?.message ?: "Scan failed"
-                appendLog("Scan error: $err")
-                _ui.update {
-                    it.copy(
-                        isScanning = false,
-                        statusBanner = "Scan failed: $err"
-                    )
-                }
-            }
-        }
-    }
-
-    fun refreshStorageHealth() {
-        if (_ui.value.connectionState != ConnectionState.CONNECTED) return
-        viewModelScope.launch {
-            val res = maintenanceRepo.readStorageHealth()
-            if (res.isSuccess) {
-                _ui.update { it.copy(storageHealth = res.getOrThrow()) }
-            }
-        }
-    }
-
-    fun trimAppCaches() {
-        if (_ui.value.connectionState != ConnectionState.CONNECTED || _ui.value.isMaintenanceBusy) return
-        viewModelScope.launch {
-            _ui.update { it.copy(isMaintenanceBusy = true, maintenanceMessage = "Trimming temporary app caches…") }
-            appendLog("Running pm trim-caches (temporary caches only)...")
-            val res = maintenanceRepo.trimAppCaches()
-            if (res.isSuccess) {
-                val out = res.getOrThrow()
-                val msg = if (out.reclaimedMb >= 1024f) {
-                    String.format(Locale.US, "Freed %.2f GB of temporary cache (%.1f GB free).", out.reclaimedMb / 1024f, out.availableAfterGb)
-                } else {
-                    String.format(Locale.US, "Freed %.0f MB of temporary cache (%.1f GB free).", out.reclaimedMb, out.availableAfterGb)
-                }
-                appendLog(msg)
-                _ui.update { it.copy(isMaintenanceBusy = false, maintenanceMessage = msg) }
-                refreshStorageHealth()
-            } else {
-                val err = res.exceptionOrNull()?.message ?: "Cache trim failed"
-                appendLog("Cache trim error: $err")
-                _ui.update { it.copy(isMaintenanceBusy = false, maintenanceMessage = "Cache trim failed: $err") }
-            }
-        }
-    }
-
-    fun runFsTrim() {
-        if (_ui.value.connectionState != ConnectionState.CONNECTED || _ui.value.isMaintenanceBusy) return
-        viewModelScope.launch {
-            _ui.update { it.copy(isMaintenanceBusy = true, maintenanceMessage = "Running flash storage FSTRIM…") }
-            appendLog("Running sm fstrim...")
-            val res = maintenanceRepo.runFsTrim()
-            if (res.isSuccess) {
-                appendLog("FSTRIM completed.")
-                _ui.update { it.copy(isMaintenanceBusy = false, maintenanceMessage = "Flash storage trim (FSTRIM) completed.") }
-                refreshStorageHealth()
-            } else {
-                val err = res.exceptionOrNull()?.message ?: "FSTRIM failed"
-                appendLog("FSTRIM error: $err")
-                _ui.update { it.copy(isMaintenanceBusy = false, maintenanceMessage = "FSTRIM skipped: $err") }
-            }
-        }
-    }
-
-    fun putUnusedAppsToSleep() {
-        val state = _ui.value
-        if (state.connectionState != ConnectionState.CONNECTED ||
-            state.isMaintenanceBusy ||
-            state.isScanning ||
-            state.isCompiling
-        ) return
-        val targets = state.awakeSleepCandidates
-        if (targets.isEmpty()) {
-            _ui.update { it.copy(maintenanceMessage = "No non-pinned awake apps need sleeping.") }
-            return
-        }
-        viewModelScope.launch {
-            _ui.update { it.copy(isMaintenanceBusy = true, maintenanceMessage = "Putting ${targets.size} app(s) into Sleeping mode…") }
-            appendLog("Moving ${targets.size} non-core user apps to RARE standby bucket...")
-            var moved = 0
-            val movedPkgs = HashSet<String>()
-            for (app in targets) {
-                if (maintenanceRepo.setStandbyBucket(app.packageName, app.uid, StandbyBucket.RARE).isSuccess) {
-                    moved++
-                    movedPkgs.add(app.packageName)
-                }
-            }
-            appendLog("Moved $moved/${targets.size} apps to Sleeping (RARE).")
-            _ui.update { cur ->
-                cur.copy(
-                    isMaintenanceBusy = false,
-                    maintenanceMessage = "Put $moved app(s) into Sleeping mode. Pinned and protected apps were untouched.",
-                    apps = cur.apps.map { item ->
-                        if (item.packageName in movedPkgs) item.copy(standbyBucket = StandbyBucket.RARE) else item
-                    }
-                )
-            }
-        }
-    }
-
-    private fun canModifyAppPower(app: AppDexInfo): Boolean =
-        app.isUserApp &&
-            PackageNameValidator.isUserApplicationUid(app.uid) &&
-            !isSelfPackage(app.packageName) &&
-            !(_ui.value.protectSensitiveApps && app.isProtected)
-
-    fun loadAppPowerInfo(app: AppDexInfo) {
-        if (_ui.value.connectionState != ConnectionState.CONNECTED ||
-            !app.isUserApp ||
-            !PackageNameValidator.isUserApplicationUid(app.uid) ||
-            isSelfPackage(app.packageName)
-        ) return
-        _ui.update { it.copy(selectedAppPower = null, isPowerLoading = true) }
-        viewModelScope.launch {
-            val res = maintenanceRepo.readAppPowerInfo(app.packageName, app.uid)
-            _ui.update { state ->
-                state.copy(
-                    isPowerLoading = false,
-                    selectedAppPower = res.getOrNull()
-                )
-            }
-        }
-    }
-
-    fun clearSelectedAppPower() = _ui.update { it.copy(selectedAppPower = null, isPowerLoading = false) }
-
-    fun setAppStandbyBucket(app: AppDexInfo, bucket: StandbyBucket) {
-        if (!canModifyAppPower(app)) return
-        viewModelScope.launch {
-            val res = maintenanceRepo.setStandbyBucket(app.packageName, app.uid, bucket)
-            if (res.isSuccess) {
-                appendLog("Standby bucket: ${app.appName} -> ${bucket.friendlyLabel} (${bucket.cliName})")
-                _ui.update { state ->
-                    state.copy(
-                        selectedAppPower = state.selectedAppPower?.copy(standbyBucket = bucket),
-                        apps = state.apps.map {
-                            if (it.packageName == app.packageName) it.copy(standbyBucket = bucket) else it
-                        }
-                    )
-                }
-            } else {
-                handlePowerActionFailure("Standby bucket update failed", res.exceptionOrNull())
-            }
-        }
-    }
-
-    fun setAppBackgroundRestricted(app: AppDexInfo, restricted: Boolean) {
-        if (!canModifyAppPower(app)) return
-        viewModelScope.launch {
-            val res = maintenanceRepo.setBackgroundExecutionRestricted(app.packageName, app.uid, restricted)
-            if (res.isSuccess) {
-                appendLog("Background execution: ${app.appName} -> ${if (restricted) "restricted" else "allowed"}")
-                _ui.update { state ->
-                    state.copy(selectedAppPower = state.selectedAppPower?.copy(backgroundRunRestricted = restricted))
-                }
-            } else {
-                handlePowerActionFailure("Background execution update failed", res.exceptionOrNull())
-            }
-        }
-    }
-
-    fun setAppBackgroundDataBlocked(app: AppDexInfo, blocked: Boolean) {
-        if (!canModifyAppPower(app)) return
-        viewModelScope.launch {
-            val res = maintenanceRepo.setBackgroundDataBlocked(app.uid, blocked)
-            if (res.isSuccess) {
-                appendLog("Background mobile data: ${app.appName} -> ${if (blocked) "blocked" else "allowed"}")
-                _ui.update { state ->
-                    state.copy(selectedAppPower = state.selectedAppPower?.copy(backgroundDataBlocked = blocked))
-                }
-            } else {
-                handlePowerActionFailure("Background data update failed", res.exceptionOrNull())
-            }
-        }
-    }
-
-    fun resetAppPower(app: AppDexInfo) {
-        if (!canModifyAppPower(app)) return
-        viewModelScope.launch {
-            val res = maintenanceRepo.resetAppPowerToDefault(app.packageName, app.uid)
-            if (res.isSuccess) {
-                appendLog("Reset background power to Android defaults: ${app.appName}")
-                _ui.update { state ->
-                    state.copy(
-                        selectedAppPower = state.selectedAppPower?.copy(
-                            standbyBucket = StandbyBucket.WORKING_SET,
-                            backgroundRunRestricted = false,
-                            backgroundDataBlocked = false
-                        ),
-                        apps = state.apps.map {
-                            if (it.packageName == app.packageName) it.copy(standbyBucket = StandbyBucket.WORKING_SET) else it
-                        }
-                    )
-                }
-            } else {
-                handlePowerActionFailure("Power reset failed", res.exceptionOrNull())
-            }
-        }
-    }
-
-    private fun handlePowerActionFailure(prefix: String, error: Throwable?) {
-        val err = error?.message ?: "unknown error"
-        appendLog("$prefix: $err")
-        if (!adbClient.isAdbConnected) {
-            _ui.update {
-                it.copy(
-                    connectionState = ConnectionState.DISCONNECTED,
-                    apps = emptyList(),
-                    selectedAppPower = null,
-                    storageHealth = null,
-                    statusBanner = "Wireless debugging disconnected. Reconnect to continue."
-                )
-            }
-        } else {
-            _ui.update { it.copy(statusBanner = "$prefix: $err") }
-        }
-    }
-
-    fun compileSingle(app: AppDexInfo) {
-        if (_ui.value.protectSensitiveApps && app.isProtected) {
-            appendLog("Blocked: ${app.appName} is shielded (Sensitive App Protection ON).")
-            return
-        }
-        startBatchCompile(listOf(app))
-    }
-
-    fun compileAllUncompiled() {
-        val state = _ui.value
-        val targets = state.apps.filter {
-            it.isUserApp &&
-                PackageNameValidator.isUserApplicationUid(it.uid) &&
-                it.status == CompileStatus.VERIFY &&
-                (!state.protectSensitiveApps || !it.isProtected)
-        }
-        if (targets.isEmpty()) return
-        startBatchCompile(targets)
-    }
-
-    fun compileFavorites() {
-        val state = _ui.value
-        val desired = if (state.compileMode == CompileMode.SPEED) {
-            CompileStatus.SPEED
-        } else {
-            CompileStatus.SPEED_PROFILE
-        }
-        val targets = state.apps.filter {
-            it.isFavorite &&
-                it.status != desired &&
-                (!state.protectSensitiveApps || !it.isProtected)
-        }
-        if (targets.isEmpty()) return
-        startBatchCompile(targets)
-    }
-
-    fun cancelCompilation() {
-        batchCoordinator.cancelBatch()
-    }
-
-    private fun startBatchCompile(targets: List<AppDexInfo>) {
-        if (_ui.value.connectionState != ConnectionState.CONNECTED || _ui.value.isCompiling) return
+    /** Every way to optimize ends here. Apps that are protected, or not the person's own, are left out. */
+    fun optimize(apps: List<AppDexInfo>) {
+        if (!connection.isConnected || catalog.state.value.isChecking) return
+        val state = currentState()
         batchCoordinator.startBatch(
-            targets = targets,
-            mode = _ui.value.compileMode,
-            includeSecondaryDex = _ui.value.includeSecondaryDex
+            targets = apps.filter(state.rules::mayOptimize),
+            mode = state.settings.compileMode,
+            includeSecondaryDex = state.settings.includeSecondaryDex
         )
+    }
+
+    fun stopRun() = batchCoordinator.cancelBatch()
+
+    fun dismissResult() = batchCoordinator.dismissResult()
+
+    fun setPinned(app: AppDexInfo, pinned: Boolean) {
+        preferences.setPinned(app.packageName, pinned)
+        catalog.onPinnedChanged(app.packageName, pinned)
+    }
+
+    fun setProtected(app: AppDexInfo, isProtected: Boolean) {
+        preferences.setProtected(app.packageName, isProtected)
+        catalog.onProtectedChanged(app.packageName, isProtected)
+    }
+
+    fun setCompileMode(mode: CompileMode) = preferences.setCompileMode(mode)
+
+    fun setIncludeSecondaryDex(enabled: Boolean) = preferences.setIncludeSecondaryDex(enabled)
+
+    fun setProtectSensitiveApps(enabled: Boolean) = preferences.setProtectSensitiveApps(enabled)
+
+    fun setTheme(theme: ThemeChoice) = preferences.setTheme(theme)
+
+    /** The newest facts, also when no screen is collecting [ui]. */
+    private fun currentState() = ui.value.copy(
+        connection = connection.state.value,
+        catalog = catalog.state.value,
+        settings = preferences.settings.value
+    )
+
+    private fun refreshPhone() {
+        viewModelScope.launch {
+            val storage = withContext(Dispatchers.IO) { storageReader.read() }
+            val temperature = thermalMonitor.readSnapshot().batteryTempC
+            local.update { it.copy(storage = storage, batteryTempC = temperature) }
+        }
     }
 
     companion object {
-        fun factory(container: AppContainer): ViewModelProvider.Factory =
-            object : ViewModelProvider.Factory {
-                @Suppress("UNCHECKED_CAST")
-                override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                    return MainViewModel(
-                        adbClient = container.adbClient,
-                        repo = container.dexOptRepository,
-                        maintenanceRepo = container.maintenanceRepository,
-                        batchCoordinator = container.batchCoordinator,
-                        prefsStore = container.preferencesStore,
-                        thermalMonitor = container.thermalMonitor
-                    ) as T
-                }
+        private const val STOP_DELAY_MS = 5_000L
+
+        fun factory(container: AppContainer): ViewModelProvider.Factory = viewModelFactory {
+            initializer {
+                MainViewModel(
+                    connection = container.connection,
+                    catalog = container.catalog,
+                    batchCoordinator = container.batchCoordinator,
+                    preferences = container.preferencesStore,
+                    installedApps = container.installedApps,
+                    storageReader = container.storageReader,
+                    thermalMonitor = container.thermalMonitor,
+                    readinessMonitor = container.readinessMonitor,
+                    activityLog = container.activityLog
+                )
             }
+        }
     }
 }
