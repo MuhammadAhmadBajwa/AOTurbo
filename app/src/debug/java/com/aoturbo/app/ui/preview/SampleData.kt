@@ -31,12 +31,12 @@ object SampleData {
         "Tandoor Eats", "Orchard Shop", "Ferry Rides", "Skylark Weather", "Lantern Notes", "Tiny Planner"
     )
     private val partial = listOf("Marble Video", "Postbox Mail", "Fern Reader", "Beacon Radio", "Quill Office", "Harbor Drive")
-    private val protected = listOf("Cedar Bank", "Purse Wallet", "KeyNest Passwords", "Twofold Codes", "Shieldwell Security")
+    private val protected = listOf("Cedar Bank", "Purse Wallet", "KeyNest Passwords", "Twofold Authenticator", "Shieldwell Antivirus")
     private val optimized = listOf(
         "Acorn Fitness", "Bluebird Calls", "Bramble Games", "Canvas Draw", "Chime Clock", "Comet Racer", "Daybook",
         "Echo Recorder", "Fable Books", "Gather Meetings", "Glow Torch", "Hopscotch Kids", "Iris Gallery",
         "Juniper Recipes", "Lagoon Calm", "Mosaic Puzzle", "Nimbus Files", "Otter Swim", "Pebble Wallpapers",
-        "Relay Tickets", "Saffron Cooking", "Thimble Crafts", "Umbra Astronomy", "Vista Travel", "Willow Garden"
+        "Relay Tickets", "Saffron Cooking", "Thimble Crafts", "Umbra Stargazer", "Vista Travel", "Willow Garden"
     )
     private val system = listOf("Camera", "Contacts", "Keyboard", "Phone", "Settings", "System screen")
 
