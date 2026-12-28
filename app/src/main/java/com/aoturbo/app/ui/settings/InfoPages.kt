@@ -157,12 +157,15 @@ fun OneTapSwitchScreen(onBack: () -> Unit, onOpenDeveloperOptions: () -> Unit, m
 @Composable
 private fun QuickSettingsPicture(modifier: Modifier) {
     val colors = AOTurboTheme.colors
+    val window = AOTurboTheme.window
+    // Fewer tiles for larger text, so that no word is cut in two.
+    val shown = if (window.hasHugeText) 2 else if (window.hasLargeText) 3 else 4
     val tiles = listOf(
         Triple(R.drawable.ic_wifi, R.string.check_wifi, colors.brand to colors.onBrand),
         Triple(R.drawable.ic_wireless_debugging, R.string.check_wireless, colors.action to colors.onAction),
         Triple(R.drawable.ic_bell, R.string.tile_silent, colors.cardStrong to colors.inkSoft),
         Triple(R.drawable.ic_sleep, R.string.tile_dark, colors.cardStrong to colors.inkSoft)
-    )
+    ).take(shown)
     Row(
         modifier
             .fillMaxWidth()
@@ -175,7 +178,7 @@ private fun QuickSettingsPicture(modifier: Modifier) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(Space.xs),
-                modifier = Modifier.weight(1f).heightIn(min = 80.dp)
+                modifier = Modifier.weight(if (index == 1) 1.5f else 1f).heightIn(min = 80.dp)
             ) {
                 Box(
                     contentAlignment = Alignment.Center,

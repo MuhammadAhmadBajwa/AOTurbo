@@ -161,12 +161,15 @@ private fun SetupTopBar(onBack: (() -> Unit)?, step: Int?, modifier: Modifier) {
         if (onBack != null) IconAction(R.drawable.ic_back, stringResource(R.string.action_back), onBack)
         else Wordmark(Modifier.padding(start = Space.sm))
         Spacer(Modifier.weight(1f))
-        if (step != null) StepBar(step)
+        val window = AOTurboTheme.window
+        // Next to the name there is no room for words on a small phone. The three full bars say it too.
+        val hasRoom = onBack != null || !(window.isNarrow || window.hasLargeText)
+        if (step != null) StepBar(step, showsText = hasRoom)
     }
 }
 
 @Composable
-private fun StepBar(step: Int) {
+private fun StepBar(step: Int, showsText: Boolean) {
     val colors = AOTurboTheme.colors
     val isDone = step == ALL_STEPS_DONE
     val text = if (isDone) stringResource(R.string.setup_all_done) else stringResource(R.string.setup_step, step)
@@ -184,7 +187,9 @@ private fun StepBar(step: Int) {
             }
             Box(Modifier.size(width = 22.dp, height = 6.dp).clip(Shapes.pill).background(color))
         }
-        Text(text, style = AOTurboTheme.type.label, color = colors.inkSoft, modifier = Modifier.padding(start = 2.dp))
+        if (showsText) {
+            Text(text, style = AOTurboTheme.type.label, color = colors.inkSoft, modifier = Modifier.padding(start = 2.dp))
+        }
     }
 }
 
