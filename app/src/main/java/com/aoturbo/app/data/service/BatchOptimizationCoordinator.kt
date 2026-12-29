@@ -2,158 +2,66 @@ package com.aoturbo.app.data.service
 
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import androidx.core.content.ContextCompat
 import com.aoturbo.app.core.thermal.ThermalMonitor
+import com.aoturbo.app.data.connection.DeviceConnection
+import com.aoturbo.app.data.log.ActivityLog
+import com.aoturbo.app.data.repository.AppCatalog
 import com.aoturbo.app.data.repository.DexOptRepository
 import com.aoturbo.app.domain.model.AppDexInfo
 import com.aoturbo.app.domain.model.CompileMode
-import com.aoturbo.app.domain.model.CompileOutcome
+import com.aoturbo.app.domain.model.OptimizationRun
+import com.aoturbo.app.domain.model.OptimizationRun.Phase
+import com.aoturbo.app.domain.model.RunApp
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.util.Locale
-
-data class BatchCompileProgress(
-    val isRunning: Boolean = false,
-    val currentAppName: String = "",
-    val currentIndex: Int = 0,
-    val totalCount: Int = 0,
-    val batteryTempC: Float = 0f,
-    val isThermalPaused: Boolean = false,
-    val statusText: String = "",
-    val succeededCount: Int = 0,
-    val failedCount: Int = 0
-)
 
 /**
- * Application-scoped coordinator that executes batch ART compilation safely across
- * Activity lifecycle changes and screen-off states via OptimizationForegroundService.
+ * Optimizes one app after the other. It belongs to the application and not to a screen, so a run goes on
+ * when the person locks the phone or uses other apps. [OptimizationForegroundService] keeps it alive.
  */
 class BatchOptimizationCoordinator(
     private val appContext: Context,
     private val dexOptRepository: DexOptRepository,
-    private val thermalMonitor: ThermalMonitor
+    private val catalog: AppCatalog,
+    private val connection: DeviceConnection,
+    private val thermalMonitor: ThermalMonitor,
+    private val log: ActivityLog,
+    private val scope: CoroutineScope
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var activeJob: Job? = null
 
-    private val _progress = MutableStateFlow(
-        BatchCompileProgress(batteryTempC = thermalMonitor.readSnapshot().batteryTempC)
-    )
-    val progress: StateFlow<BatchCompileProgress> = _progress.asStateFlow()
+    private val _run = MutableStateFlow(OptimizationRun(batteryTempC = thermalMonitor.readSnapshot().batteryTempC))
+    val run: StateFlow<OptimizationRun> = _run.asStateFlow()
 
-    private val _outcomes = MutableSharedFlow<CompileOutcome>(extraBufferCapacity = 32)
-    val outcomes: SharedFlow<CompileOutcome> = _outcomes.asSharedFlow()
+    /** The caller has already asked `AppRules` which apps may be optimized. */
+    fun startBatch(targets: List<AppDexInfo>, mode: CompileMode, includeSecondaryDex: Boolean) {
+        if (targets.isEmpty() || _run.value.isRunning) return
 
-    private val _logEvents = MutableSharedFlow<String>(extraBufferCapacity = 64)
-    val logEvents: SharedFlow<String> = _logEvents.asSharedFlow()
-
-    fun startBatch(
-        targets: List<AppDexInfo>,
-        mode: CompileMode,
-        includeSecondaryDex: Boolean
-    ) {
-        if (targets.isEmpty() || _progress.value.isRunning) return
-
-        // Update state synchronously before launching the foreground service so the service
-        // never observes a stale completed state from a prior batch.
-        _progress.value = BatchCompileProgress(
-            isRunning = true,
-            currentIndex = 0,
-            totalCount = targets.size,
-            batteryTempC = thermalMonitor.readSnapshot().batteryTempC,
-            statusText = "Preparing to optimize ${targets.size} app(s)..."
+        // Set before the service starts, so that it never sees the end of an earlier run.
+        _run.value = OptimizationRun(
+            phase = Phase.RUNNING,
+            mode = mode,
+            targets = targets.map { RunApp(it.packageName, it.appName) },
+            batteryTempC = thermalMonitor.readSnapshot().batteryTempC
         )
         startForegroundServiceSafely()
 
         activeJob = scope.launch {
-            var okCount = 0
-            var failCount = 0
-
             try {
-                for ((idx, app) in targets.withIndex()) {
-                    var thermal = thermalMonitor.readSnapshot()
-                    while (thermal.isOverheating) {
-                        _progress.update {
-                            it.copy(
-                                batteryTempC = thermal.batteryTempC,
-                                isThermalPaused = true,
-                                statusText = "Cooling down (${String.format(Locale.US, "%.1f°C", thermal.batteryTempC)}) before ${app.appName}..."
-                            )
-                        }
-                        _logEvents.tryEmit("Thermal guard active (${thermal.batteryTempC}°C). Pausing 15s...")
-                        delay(15_000L)
-                        thermal = thermalMonitor.readSnapshot()
-                    }
-
-                    _progress.update {
-                        it.copy(
-                            currentIndex = idx + 1,
-                            currentAppName = app.appName,
-                            batteryTempC = thermal.batteryTempC,
-                            isThermalPaused = false,
-                            statusText = "Optimizing ${idx + 1} of ${targets.size}: ${app.appName}"
-                        )
-                    }
-                    _logEvents.tryEmit("Compiling ${app.appName} (${app.packageName}) -> ${mode.flag}")
-
-                    val res = dexOptRepository.compileApp(
-                        packageName = app.packageName,
-                        mode = mode,
-                        includeSecondaryDex = includeSecondaryDex
-                    )
-                    if (res.isSuccess) {
-                        val outcome = res.getOrThrow()
-                        if (outcome.succeeded) okCount++ else failCount++
-                        val sec = String.format(Locale.US, "%.1fs", outcome.durationMs / 1000.0)
-                        _logEvents.tryEmit("Done: ${app.appName} -> ${outcome.newRawStatus} ($sec)")
-                        _outcomes.tryEmit(outcome)
-                    } else {
-                        failCount++
-                        _logEvents.tryEmit("Failed: ${app.appName} -> ${res.exceptionOrNull()?.message ?: "error"}")
-                    }
-
-                    _progress.update {
-                        it.copy(
-                            succeededCount = okCount,
-                            failedCount = failCount,
-                            batteryTempC = thermalMonitor.readSnapshot().batteryTempC
-                        )
-                    }
-                }
-
-                _progress.update {
-                    it.copy(
-                        isRunning = false,
-                        currentAppName = "",
-                        isThermalPaused = false,
-                        batteryTempC = thermalMonitor.readSnapshot().batteryTempC,
-                        statusText = "Finished optimizing $okCount app(s)${if (failCount > 0) " ($failCount skipped)" else ""}."
-                    )
-                }
-                _logEvents.tryEmit("Batch complete: succeeded=$okCount, failed=$failCount.")
-            } catch (_: CancellationException) {
-                _progress.update {
-                    it.copy(
-                        isRunning = false,
-                        currentAppName = "",
-                        isThermalPaused = false,
-                        statusText = "Stopped after $okCount of ${targets.size} app(s)."
-                    )
-                }
-                _logEvents.tryEmit("Batch optimization stopped by user.")
+                val endedAs = optimizeAll(mode, includeSecondaryDex)
+                finish(endedAs)
+            } catch (e: CancellationException) {
+                finish(Phase.STOPPED)
+                throw e
             } finally {
                 stopForegroundServiceSafely()
             }
@@ -165,28 +73,70 @@ class BatchOptimizationCoordinator(
         activeJob = null
     }
 
-    private fun startForegroundServiceSafely() {
-        try {
-            val intent = Intent(appContext, OptimizationForegroundService::class.java).apply {
-                action = OptimizationForegroundService.ACTION_START
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                ContextCompat.startForegroundService(appContext, intent)
+    /** Forgets a finished run once the person has seen its result. */
+    fun dismissResult() = _run.update { if (it.isOver) OptimizationRun(batteryTempC = it.batteryTempC) else it }
+
+    private suspend fun optimizeAll(mode: CompileMode, includeSecondaryDex: Boolean): Phase {
+        for ((position, app) in _run.value.targets.withIndex()) {
+            _run.update { it.copy(position = position) }
+            waitUntilCool()
+            log.add("Optimizing ${app.packageName}, ${mode.flag}")
+
+            val result = dexOptRepository.compileApp(app.packageName, mode, includeSecondaryDex)
+            val outcome = result.getOrNull()
+            if (outcome != null) catalog.onCompiled(outcome)
+            if (outcome?.succeeded == true) {
+                _run.update { it.withFinished(app, outcome.durationMs) }
+                val seconds = String.format(Locale.US, "%.1f s", outcome.durationMs / 1000.0)
+                log.add("Done: ${app.packageName}, ${outcome.newRawStatus}, $seconds")
             } else {
-                appContext.startService(intent)
+                log.add("Not optimized: ${app.packageName}, ${outcome?.message ?: result.exceptionOrNull()?.message}")
+                if (!connection.checkAlive()) return Phase.INTERRUPTED
+                _run.update { it.withFailed(app) }
             }
-        } catch (_: Throwable) {
-            // Continue running in coordinator coroutine even if FGS start is blocked
+            _run.update { it.copy(batteryTempC = thermalMonitor.readSnapshot().batteryTempC) }
         }
+        return Phase.FINISHED
+    }
+
+    /** Pauses at 41 °C or when Android itself reports severe heat, and goes on by itself. */
+    private suspend fun waitUntilCool() {
+        var thermal = thermalMonitor.readSnapshot()
+        while (thermal.isOverheating) {
+            _run.update { it.copy(batteryTempC = thermal.batteryTempC, isCoolingDown = true) }
+            log.add("Paused, the phone is at ${thermal.batteryTempC} °C")
+            delay(COOL_DOWN_CHECK_MS)
+            thermal = thermalMonitor.readSnapshot()
+        }
+        _run.update { it.copy(batteryTempC = thermal.batteryTempC, isCoolingDown = false) }
+    }
+
+    private fun finish(phase: Phase) {
+        _run.update {
+            it.copy(
+                phase = phase,
+                isCoolingDown = false,
+                batteryTempC = thermalMonitor.readSnapshot().batteryTempC
+            )
+        }
+        val run = _run.value
+        log.add("Run ended (${phase.name.lowercase()}): ${run.doneCount} of ${run.total}, ${run.failed.size} refused")
+    }
+
+    private fun startForegroundServiceSafely() {
+        val intent = Intent(appContext, OptimizationForegroundService::class.java)
+            .setAction(OptimizationForegroundService.ACTION_START)
+        // The run also works without the service. It is only less safe from being stopped by Android.
+        runCatching { ContextCompat.startForegroundService(appContext, intent) }
     }
 
     private fun stopForegroundServiceSafely() {
-        try {
-            val intent = Intent(appContext, OptimizationForegroundService::class.java).apply {
-                action = OptimizationForegroundService.ACTION_STOP_SERVICE
-            }
-            appContext.startService(intent)
-        } catch (_: Throwable) {
-        }
+        val intent = Intent(appContext, OptimizationForegroundService::class.java)
+            .setAction(OptimizationForegroundService.ACTION_STOP_SERVICE)
+        runCatching { appContext.startService(intent) }
+    }
+
+    private companion object {
+        const val COOL_DOWN_CHECK_MS = 15_000L
     }
 }

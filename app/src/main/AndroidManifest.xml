@@ -59,6 +59,16 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Local on-device ART optimization via Wireless Debugging" />
         </service>
+
+        <!-- Shows the next setup step on top of Android's settings, and ends when the step is done -->
+        <service
+            android:name=".data.service.SetupGuideService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Guides the person through Android settings that AOTurbo sent them to" />
+        </service>
     </application>
 
 </manifest>
