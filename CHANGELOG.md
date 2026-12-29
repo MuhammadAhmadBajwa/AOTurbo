@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-29
+
 ### Added
 - **New design on every screen,** in light and dark: a Home with one line that says what matters and one button, a searchable app list with filters, a Clean up tab, a detail view for each app, and settings of their own. Fits small phones, large text, phones held sideways, unfolded phones and tablets.
 - **Guided first-time setup** in three steps, starting before Developer options is switched on. It shows the way for the phone's maker, opens the right settings page, puts the next step in a notification, notices when a step is done, and opens AOTurbo again where the phone allows it. Every step can be skipped.
