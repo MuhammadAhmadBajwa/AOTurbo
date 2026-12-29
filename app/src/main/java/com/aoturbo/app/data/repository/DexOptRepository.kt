@@ -29,8 +29,8 @@ class DexOptRepository(
             ?.let { MaintenanceOutputParser.parseAllStandbyBuckets(it) }
             .orEmpty()
         val pm = context.packageManager
-        val favorites = prefsStore.getFavorites()
-        val customProtected = prefsStore.getCustomProtectedApps()
+        val favorites = prefsStore.settings.value.pinnedApps
+        val userProtected = prefsStore.settings.value.protectedApps
 
         val installedMap = try {
             pm.getInstalledPackages(0).associateBy { it.packageName }
@@ -58,11 +58,8 @@ class DexOptRepository(
                 lastUpdateTimeMs = pkgInfo?.lastUpdateTime ?: 0L,
                 uid = appInfo?.uid ?: -1,
                 isUserApp = isUser,
-                isProtected = ProtectedAppPolicy.isProtected(
-                    packageName = entry.packageName,
-                    appName = label,
-                    customProtected = customProtected
-                ),
+                isProtected = ProtectedAppPolicy.isProtected(packageName = entry.packageName, appName = label),
+                isUserProtected = entry.packageName in userProtected,
                 isFavorite = entry.packageName in favorites,
                 status = entry.status,
                 rawStatus = entry.rawStatus,

@@ -44,24 +44,32 @@ AOTurbo/
 │       ├── main/java/com/aoturbo/app/
 │       │   ├── core/
 │       │   │   ├── adb/        # Wireless Debugging client, mDNS, direct-reply pairing
-│       │   │   ├── security/   # ProtectedAppPolicy (sensitive app heuristics)
+│       │   │   ├── device/     # Settings pages, readiness of the phone, storage, way back into the app
+│       │   │   ├── security/   # Key vault, local-only guard, package validation, protected apps
 │       │   │   └── thermal/    # ThermalMonitor (battery temp + PowerManager thermal status)
 │       │   ├── data/
+│       │   │   ├── connection/ # DeviceConnection: pair, connect, notice a lost connection
+│       │   │   ├── log/        # ActivityLog (in memory, redacted)
 │       │   │   ├── preferences/# UserPreferencesStore
-│       │   │   └── repository/ # DexOptRepository (scans & compiles via AdbClient)
+│       │   │   ├── repository/ # AppCatalog, DexOptRepository, MaintenanceRepository, installed apps
+│       │   │   └── service/    # Batch runs, setup guide, and their foreground services
 │       │   ├── di/             # AppContainer (manual DI root)
 │       │   ├── domain/
-│       │   │   ├── model/      # Pure Kotlin immutable models (AppDexInfo, CompileStatus, etc.)
-│       │   │   └── parser/     # Pure Kotlin DexOptOutputParser
+│       │   │   ├── model/      # Pure Kotlin immutable models (AppDexInfo, AppStatus, OptimizationRun, etc.)
+│       │   │   ├── parser/     # Pure Kotlin parsers of shell output
+│       │   │   ├── rules/      # AppRules: the one place that decides what may happen to an app
+│       │   │   └── setup/      # Phone makers, readiness, goals of the setup steps
 │       │   ├── ui/
-│       │   │   ├── components/ # Stateless Jetpack Compose components
-│       │   │   ├── theme/      # Material 3 dynamic theme, colors, typography
-│       │   │   ├── MainActivity.kt
-│       │   │   ├── MainUiState.kt
-│       │   │   └── MainViewModel.kt
+│       │   │   ├── apps/ cleanup/ home/ settings/ setup/   # One folder per area, with its screens and view model
+│       │   │   ├── components/ # Shared stateless composables
+│       │   │   ├── navigation/ # NavState: tabs, pages and sheets as plain Kotlin
+│       │   │   ├── theme/      # Colors, type, sizes, motion, window layout
+│       │   │   ├── AOTurboRoot.kt   # The only composable that knows the view models
+│       │   │   └── MainActivity.kt
 │       │   └── AOTurboApp.kt
+│       ├── debug/java/com/aoturbo/app/ui/preview/  # Previews of every screen, with made-up apps
 │       └── test/java/com/aoturbo/app/  # JVM unit tests mirroring main packages
-├── docs/                       # Architecture, coding standards, branching & release docs
+├── docs/                       # Architecture, design & brand guidelines, coding standards, branching & release docs
 ├── gradle/libs.versions.toml   # Gradle Version Catalog (single source of dependency versions)
 ├── scripts/                    # Privacy checker & local hook installer
 ├── version.properties          # Single source of truth for VERSION_NAME and VERSION_CODE
@@ -71,10 +79,11 @@ AOTurbo/
 ```
 
 ### Strict Dependency Rules
-- `domain/` MUST remain **pure Kotlin** (no `android.*` imports, no `ui/` or `data/` imports) so it stays fast and trivially unit-testable on the JVM.
-- `core/` contains self-contained platform capabilities (`adb`, `thermal`, `security`) and MUST NOT import `data/` or Compose/ViewModel code from `ui/` (only `PairingNotificationHelper` references `MainActivity` to build a notification tap launch `PendingIntent`).
+- `domain/` MUST remain **pure Kotlin** (no `android.*` imports, no `ui/` or `data/` imports) so it stays fast and trivially unit-testable on the JVM. The only imports it may take from `core/` are the pure Kotlin checks `PackageNameValidator` and `isSelfPackage`.
+- `core/` contains self-contained platform capabilities (`adb`, `device`, `thermal`, `security`) and MUST NOT import `data/` or `ui/`. To open the app, use `AppLauncher`, which needs no class from `ui/`.
 - `data/` coordinates `core/` and `domain/`, exposing `Result<T>` APIs; MUST NOT import `ui/`.
-- `ui/` observes immutable `StateFlow<MainUiState>` from `MainViewModel` and delegates all side effects through `MainViewModel`. Composables in `ui/components/` must stay stateless (state hoisting).
+- `ui/` observes immutable `StateFlow`s from one view model per area and delegates all side effects to them. Composables get state and callbacks, never a view model (the one exception is `AOTurboRoot`).
+- What AOTurbo may do to an app is decided in `domain/rules/AppRules.kt` and nowhere else. Ask it again right before a change.
 - All dependency versions MUST live in `gradle/libs.versions.toml` (never hardcode versions in `app/build.gradle.kts`).
 
 ---
@@ -128,6 +137,7 @@ When modifying release build scripts, ProGuard/R8 rules, or signing logic, ALSO 
 ## 5. Coding & Testing Expectations
 
 - Follow `docs/CODING_STANDARDS.md` and `.editorconfig`.
+- Before touching a screen, a word, a color or the logo, read `docs/DESIGN_GUIDELINES.md`. Every text goes into `strings.xml`, every color into `ui/theme/Color.kt`.
 - Every parser, security policy, thermal rule, or input validator change MUST include JVM unit tests under `app/src/test/java/com/aoturbo/app/` covering both happy paths and edge/error cases.
 - Never weaken, skip, or delete existing tests to make a change pass.
 - Never bypass Git hooks (`--no-verify`) to work around privacy or commit-message failures.

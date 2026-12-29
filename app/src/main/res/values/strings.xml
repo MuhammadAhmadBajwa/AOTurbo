@@ -1,29 +1,573 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  Every word a person reads in AOTurbo. How to write them: docs/DESIGN_GUIDELINES.md, "Words".
+  One status has one word everywhere: Optimized, Partially optimized, Unoptimized, Protected.
+-->
 <resources>
-    <string name="app_name">AOTurbo</string>
+    <string name="app_name" translatable="false">AOTurbo</string>
 
-    <!-- Trust & offline messaging -->
-    <string name="badge_offline_only">100% Offline • Local Only</string>
-    <string name="offline_sheet_title">Offline &amp; Private by Design</string>
-    <string name="offline_sheet_subtitle">AOTurbo has zero internet servers, zero ads, and zero tracking. Everything runs directly on your phone.</string>
+    <!-- Status of an app. The plain list of words for the whole app. -->
+    <string name="status_optimized">Optimized</string>
+    <string name="status_partial">Partially optimized</string>
+    <string name="status_unoptimized">Unoptimized</string>
+    <string name="status_protected">Protected</string>
+    <string name="status_system">Managed by Android</string>
+    <string name="status_unknown">Android doesn’t say</string>
+    <string name="status_and_asleep">%1$s, asleep</string>
+    <string name="cd_app_with_status">%1$s, %2$s</string>
 
-    <!-- Connection & setup -->
-    <string name="status_disconnected_default">Follow the 3 quick steps below to optimize your apps safely on-device.</string>
-    <string name="action_connect_phone">Connect to This Phone</string>
-    <string name="action_connecting">Connecting…</string>
+    <!-- Buttons used in more than one place -->
+    <string name="action_cancel">Cancel</string>
+    <string name="action_stop">Stop</string>
+    <string name="action_back">Back</string>
+    <string name="action_close">Close</string>
+    <string name="action_connect">Connect</string>
+    <string name="action_connect_again">Connect again</string>
     <string name="action_disconnect">Disconnect</string>
-    <string name="action_open_dev_settings">Open Developer Options</string>
-    <string name="action_pair_via_notification">Start Guided Pairing</string>
-    <string name="hint_turn_off_wireless_debugging">Done optimizing? Turn Wireless debugging OFF in Settings for daily security.</string>
+    <string name="action_stay_connected">Stay connected</string>
+    <string name="action_try_again">Try again</string>
+    <string name="action_check_again">Check again</string>
+    <string name="action_open_developer_options">Open Developer options</string>
+    <string name="action_settings">Settings</string>
+    <string name="label_technical_details">Technical details</string>
+    <string name="cd_expanded">Open</string>
+    <string name="cd_collapsed">Closed</string>
+    <string name="number">%1$d</string>
+    <string name="size_gb">%1$.1f GB</string>
+    <string name="size_gb_whole">%1$d GB</string>
+    <string name="size_mb">%1$d MB</string>
+    <string name="temperature_c">%1$.1f°C</string>
 
-    <!-- Search & controls -->
-    <string name="search_apps_placeholder">Search apps…</string>
-    <string name="settings_sheet_title">Optimization Options</string>
+    <!-- Main navigation -->
+    <string name="nav_home">Home</string>
+    <string name="nav_apps">Apps</string>
+    <string name="nav_clean_up">Clean up</string>
+    <plurals name="strip_running">
+        <item quantity="one">%1$d of %2$d app optimized</item>
+        <item quantity="other">%1$d of %2$d apps optimized</item>
+    </plurals>
+    <plurals name="strip_cooling">
+        <item quantity="one">Cooling down, %1$d of %2$d app optimized</item>
+        <item quantity="other">Cooling down, %1$d of %2$d apps optimized</item>
+    </plurals>
 
-    <!-- Accessibility content descriptions -->
-    <string name="cd_scan_apps">Refresh app status</string>
-    <string name="cd_open_options">Optimization options</string>
-    <string name="cd_offline_info">Offline and privacy guarantee</string>
-    <string name="cd_toggle_favorite">Pin app</string>
-    <string name="cd_protection_shield">Protected banking and security apps</string>
+    <!-- Connection chip -->
+    <string name="chip_connected">Connected</string>
+    <string name="chip_connecting">Connecting</string>
+    <string name="chip_not_connected">Not connected</string>
+    <string name="cd_chip_connected">Connected. Opens Disconnect.</string>
+
+    <!-- Home, what matters now -->
+    <string name="home_checking_title">Checking your apps</string>
+    <string name="home_checking_body">Android says which ones are optimized. Nothing changes on your phone.</string>
+    <string name="home_failed_title">Couldn’t check your apps</string>
+    <string name="home_failed_body">Android didn’t answer. Nothing on your phone has changed.</string>
+    <string name="home_failed_details">See what happened</string>
+    <plurals name="home_unoptimized_title">
+        <item quantity="one">%1$d app unoptimized</item>
+        <item quantity="other">%1$d apps unoptimized</item>
+    </plurals>
+    <plurals name="home_unoptimized_body">
+        <item quantity="one">An updated app opens slower until it’s optimized.</item>
+        <item quantity="other">Updated apps open slower until they’re optimized.</item>
+    </plurals>
+    <plurals name="action_optimize_apps">
+        <item quantity="one">Optimize %1$d app</item>
+        <item quantity="other">Optimize %1$d apps</item>
+    </plurals>
+    <plurals name="home_partial_title">
+        <item quantity="one">%1$d app partially optimized</item>
+        <item quantity="other">%1$d apps partially optimized</item>
+    </plurals>
+    <string name="home_partial_body">Android optimized only the parts you use most. All your other apps are done.</string>
+    <plurals name="action_optimize_fully">
+        <item quantity="one">Optimize it fully</item>
+        <item quantity="other">Optimize all %1$d fully</item>
+    </plurals>
+    <plurals name="home_all_done_title">
+        <item quantity="one">%1$d app optimized</item>
+        <item quantity="other">%1$d apps optimized</item>
+    </plurals>
+    <string name="home_all_done_body">Nothing to do. Come back after your apps update.</string>
+
+    <!-- Home, while a run goes on -->
+    <string name="home_running_count">%1$d of %2$d optimized</string>
+    <string name="home_running_count_partial">%1$d of %2$d partially optimized</string>
+    <string name="home_running_now">Optimizing now. You can lock your phone.</string>
+    <string name="home_running_one_title">Optimizing %1$s</string>
+    <string name="home_running_one_body">You can lock your phone or use other apps.</string>
+    <string name="home_hot_title">Phone is hot, %1$s</string>
+    <string name="home_hot_lead">Waiting for it to cool down</string>
+    <string name="home_hot_body">%1$d of %2$d done. The rest start by themselves.</string>
+    <string name="heat_now">Phone is %1$s</string>
+    <string name="heat_limit">Pauses at %1$d°C</string>
+    <string name="heat_cooling">Cooling down</string>
+    <string name="heat_goes_on">Goes on below %1$d°C</string>
+    <string name="home_just_optimized">Just optimized</string>
+    <string name="home_took">Took %1$.1f seconds</string>
+    <string name="home_up_next">Up next</string>
+    <string name="home_updated_on">Updated %1$s</string>
+
+    <!-- Home, after a run -->
+    <plurals name="home_finished_title_partial">
+        <item quantity="one">%1$d app partially optimized</item>
+        <item quantity="other">%1$d apps partially optimized</item>
+    </plurals>
+    <plurals name="home_finished_body">
+        <item quantity="one">It opens faster from the next time you start it.</item>
+        <item quantity="other">They open faster from the next time you start them.</item>
+    </plurals>
+    <plurals name="home_finished_refused">
+        <item quantity="one">Android refused %1$d other app.</item>
+        <item quantity="other">Android refused %1$d other apps.</item>
+    </plurals>
+    <string name="home_refused_one_title">%1$s wasn’t optimized</string>
+    <plurals name="home_refused_title">
+        <item quantity="one">%1$d app wasn’t optimized</item>
+        <item quantity="other">%1$d apps weren’t optimized</item>
+    </plurals>
+    <plurals name="home_refused_body">
+        <item quantity="one">Android refused it. It works as before.</item>
+        <item quantity="other">Android refused them. They work as before.</item>
+    </plurals>
+    <string name="home_still_unoptimized">Still unoptimized</string>
+    <string name="home_refused_row">Android refused. It works as before.</string>
+    <string name="home_stopped_none">You stopped before the first one was done. Nothing has changed.</string>
+    <string name="home_stopped_body">You stopped early. What’s done stays done.</string>
+    <plurals name="action_optimize_the_other">
+        <item quantity="one">Optimize the other %1$d</item>
+        <item quantity="other">Optimize the other %1$d</item>
+    </plurals>
+
+    <!-- Home, cards -->
+    <string name="card_all_apps">All apps</string>
+    <string name="card_storage_free">%1$s free</string>
+    <string name="card_storage_total">of %1$s</string>
+    <string name="card_storage_full">%1$d%% full</string>
+    <plurals name="card_awake">
+        <item quantity="one">%1$d app awake</item>
+        <item quantity="other">%1$d apps awake</item>
+    </plurals>
+    <string name="card_awake_note">in the background</string>
+    <string name="home_recently_updated">Recently updated</string>
+
+    <!-- Home, without a connection -->
+    <plurals name="off_updated_title">
+        <item quantity="one">%1$d app updated since last time</item>
+        <item quantity="other">%1$d apps updated since last time</item>
+    </plurals>
+    <plurals name="off_optimized_title">
+        <item quantity="one">%1$d app optimized last time</item>
+        <item quantity="other">%1$d apps optimized last time</item>
+    </plurals>
+    <string name="off_plain_title">Let’s connect to this phone</string>
+    <string name="off_wifi_lead">Join Wi‑Fi to start</string>
+    <string name="off_wifi_body">Wireless debugging only works on Wi‑Fi. No internet is needed.</string>
+    <string name="off_wifi_action">Open Wi‑Fi settings</string>
+    <string name="off_developer_lead">Turn two things back on</string>
+    <string name="off_developer_body">Developer options, then Wireless debugging inside it. There’s no code this time.</string>
+    <string name="off_wireless_lead">Turn on Wireless debugging</string>
+    <string name="off_wireless_body">It’s one switch, and there’s no code this time.</string>
+    <string name="off_ready_lead">Ready to connect</string>
+    <string name="off_ready_body">Everything AOTurbo needs is on.</string>
+    <string name="off_unknown_lead">Is Wireless debugging on?</string>
+    <string name="off_unknown_body">This phone doesn’t tell apps. If it’s on, connect.</string>
+    <string name="off_lost_lead">The connection dropped</string>
+    <string name="off_lost_body">Wireless debugging turned off, or Wi‑Fi changed. Optimized apps stay optimized.</string>
+    <string name="off_connecting_title">Connecting to this phone</string>
+    <string name="off_connecting_body">This takes up to 8 seconds.</string>
+    <string name="check_wifi">Wi‑Fi</string>
+    <string name="check_developer">Developer options</string>
+    <string name="check_wireless">Wireless debugging</string>
+    <string name="switch_on">On</string>
+    <string name="switch_off">Off</string>
+    <string name="switch_unknown">Not known</string>
+    <string name="action_having_trouble">Having trouble?</string>
+    <string name="trouble_retry_title">It’s on, but nothing happens</string>
+    <string name="trouble_retry_body">Look for the connection again.</string>
+    <string name="trouble_port_title">Type the port yourself</string>
+    <string name="trouble_port_body">Five digits from Android’s screen.</string>
+    <string name="trouble_pair_title">Pair this phone again</string>
+    <string name="trouble_pair_body">Needed after a reset, or if Android forgot the pairing.</string>
+    <string name="trouble_where_title">Where is Developer options?</string>
+    <string name="trouble_where_body">Steps for %1$s.</string>
+
+    <!-- Apps -->
+    <string name="apps_title">Apps</string>
+    <string name="apps_search">Search apps</string>
+    <string name="apps_clear_search">Clear search</string>
+    <string name="filter_pinned">Pinned</string>
+    <string name="filter_all">All</string>
+    <string name="filter_system">System</string>
+    <string name="apps_updated_on">Updated %1$s</string>
+    <string name="action_optimize">Optimize</string>
+    <string name="cd_optimize_app">Optimize %1$s</string>
+    <string name="cd_pinned">Pinned</string>
+    <plurals name="action_optimize_pinned">
+        <item quantity="one">Optimize %1$d pinned app</item>
+        <item quantity="other">Optimize %1$d pinned apps</item>
+    </plurals>
+    <string name="apps_protected_note">Banking, wallet, password and security apps. AOTurbo doesn’t optimize them or put them to sleep.</string>
+    <string name="apps_empty_unoptimized">No unoptimized apps</string>
+    <string name="apps_empty_unoptimized_body">An app shows up here after you install or update it.</string>
+    <string name="apps_empty_partial">No partially optimized apps</string>
+    <string name="apps_empty_partial_body">These are apps where Android optimized only the parts you use most.</string>
+    <string name="apps_empty_optimized">No optimized apps yet</string>
+    <string name="apps_empty_optimized_body">Optimize an app and it shows up here.</string>
+    <string name="apps_empty_pinned">No pinned apps yet</string>
+    <string name="apps_empty_pinned_body">Pin the apps you open most. They stay awake, and you can optimize them together.</string>
+    <string name="apps_empty_protected">No protected apps</string>
+    <string name="apps_empty_protected_body">Turn on protection for banking and security apps in Settings.</string>
+    <string name="apps_empty_all">No apps to show</string>
+    <string name="apps_empty_all_body">Check again when Android is less busy.</string>
+    <string name="apps_no_match">No app called “%1$s”</string>
+    <string name="apps_no_match_body">Check the spelling, or look under All.</string>
+    <string name="apps_look_in_all">Look in all apps</string>
+
+    <!-- One app -->
+    <string name="app_unoptimized_body">It was updated or installed, and Android hasn’t optimized it yet. It opens slower until then.</string>
+    <string name="app_partial_body">Android optimized only the parts you use most. You can optimize the rest too.</string>
+    <string name="app_optimized_body">The whole app is optimized, so it opens as fast as it can.</string>
+    <string name="app_protected_body">It looks like a banking or security app, so AOTurbo doesn’t optimize it or put it to sleep.</string>
+    <string name="app_protected_by_you_body">You protected this app, so AOTurbo doesn’t optimize it or put it to sleep.</string>
+    <string name="app_system_body">Part of Android, which optimizes this one by itself.</string>
+    <string name="app_unknown_body">Android doesn’t say if this app is optimized. You can optimize it to be sure.</string>
+    <string name="app_action_optimize">Optimize this app</string>
+    <string name="app_action_optimize_fully">Optimize fully</string>
+    <string name="app_action_optimize_again">Optimize again</string>
+    <string name="app_pin_title">Pin this app</string>
+    <string name="app_pin_body">Keeps it awake and in your Pinned list.</string>
+    <string name="app_protect_title">Protect this app</string>
+    <string name="app_protect_body">AOTurbo won’t optimize it or put it to sleep.</string>
+    <string name="app_self_title">Always awake</string>
+    <string name="app_self_body">This is the app you’re using. It stays awake so that it can finish optimizing.</string>
+    <string name="power_title">When you’re not using it</string>
+    <string name="power_note_android">Android chose this from how often you open the app.</string>
+    <string name="power_note_you">You chose this. Android follows it.</string>
+    <string name="power_note_between">Android put this app between Normal and Asleep. Pick one to change it.</string>
+    <string name="power_note_never">You haven’t opened this app yet, so Android keeps it asleep.</string>
+    <string name="power_note_exempt">Android always keeps this app awake.</string>
+    <string name="power_note_unknown">Android doesn’t say how it treats this app. Pick one to set it.</string>
+    <string name="power_loading">Asking Android</string>
+    <string name="power_active">Always awake</string>
+    <string name="power_active_body">Runs in the background without limits. Uses the most battery.</string>
+    <string name="power_normal">Normal</string>
+    <string name="power_normal_body">Runs in the background, with a few limits.</string>
+    <string name="power_asleep">Asleep</string>
+    <string name="power_asleep_body">Checks in now and then. Messages can come late.</string>
+    <string name="power_deep">Deep sleep</string>
+    <string name="power_deep_body">Runs only while you have it open.</string>
+    <string name="power_stop_title">Stop background work</string>
+    <string name="power_stop_body">It does nothing after you close it.</string>
+    <string name="power_data_title">No mobile data in the background</string>
+    <string name="power_data_body">It still works normally while open.</string>
+    <string name="power_reset">Go back to Android’s choice</string>
+    <string name="power_reset_done">Back to Android’s choice</string>
+    <string name="detail_package">Package</string>
+    <string name="detail_version">Version</string>
+    <string name="detail_updated">Last updated</string>
+    <string name="detail_status">Android’s status</string>
+    <string name="detail_reason">Reason</string>
+    <string name="detail_architecture">Architecture</string>
+
+    <!-- The phone refuses a change -->
+    <string name="refused_title">Your phone refused the change</string>
+    <string name="refused_body">Some phones limit what apps can change. Everything else still works.</string>
+    <string name="refused_body_xiaomi">On %1$s phones, open Developer options and turn on “USB debugging (Security settings)”. Then try again.</string>
+    <string name="refused_body_oppo">On %1$s phones, open Developer options and turn off “Permission monitoring”. Then try again.</string>
+
+    <!-- Clean up -->
+    <string name="clean_title">Clean up</string>
+    <string name="clean_storage">Storage</string>
+    <string name="clean_storage_free">free of %1$s</string>
+    <string name="cd_storage_used">%1$d%% used</string>
+    <string name="clean_storage_full">Storage is %1$d%% full. Phones slow down when it is this full.</string>
+    <string name="clean_clear">Clear temporary files</string>
+    <string name="clean_clearing">Clearing files</string>
+    <string name="clean_clear_note">Copies that apps keep to load faster. They make new ones when they need them.</string>
+    <string name="clean_cleared">Freed %1$s. Logins and files are untouched.</string>
+    <string name="clean_cleared_nothing">There was nothing left to clear.</string>
+    <string name="clean_trim">Trim storage</string>
+    <string name="clean_trim_body">Clears out what deleted files left behind. Android does this most nights.</string>
+    <string name="clean_trimming">Trimming storage</string>
+    <string name="clean_trimmed">Storage trimmed. Saving files stays fast.</string>
+    <string name="clean_failed">Android didn’t finish this. Nothing was lost, so try again later.</string>
+    <string name="clean_traffic">Storage traffic</string>
+    <string name="clean_traffic_smooth">Smooth</string>
+    <string name="clean_traffic_busy">Busy</string>
+    <string name="clean_write_speed">Write speed</string>
+    <string name="clean_write_speed_value">%1$.1f MB/s</string>
+    <string name="clean_not_reported">Not reported</string>
+    <string name="clean_sleeping">Sleeping apps</string>
+    <plurals name="clean_awake">
+        <item quantity="one">app runs in the background</item>
+        <item quantity="other">apps run in the background</item>
+    </plurals>
+    <string name="clean_sleep_note">Put the ones you rarely use to sleep, and they use less battery.</string>
+    <string name="clean_choose">Choose apps to put to sleep</string>
+    <plurals name="clean_slept">
+        <item quantity="one">%1$d app asleep. Opening it wakes it up.</item>
+        <item quantity="other">%1$d apps asleep. Opening one wakes it up.</item>
+    </plurals>
+    <string name="clean_wake">Wake them again</string>
+
+    <!-- Choose apps to put to sleep -->
+    <string name="sleep_title">Put apps to sleep</string>
+    <string name="sleep_lead">Tick the ones you rarely use. Their messages can come late until you open them again.</string>
+    <string name="sleep_recent">Used very recently</string>
+    <string name="sleep_sometimes">Used now and then</string>
+    <string name="sleep_not_listed">Pinned, banking and security apps are not on this list.</string>
+    <plurals name="sleep_action">
+        <item quantity="one">Put %1$d app to sleep</item>
+        <item quantity="other">Put %1$d apps to sleep</item>
+    </plurals>
+    <string name="sleep_pick_one">Pick at least one app</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_optimization">Optimization</string>
+    <string name="settings_full">Full optimization</string>
+    <string name="settings_full_body">The whole app. Fastest, and uses a little more storage.</string>
+    <string name="settings_partial">Partial optimization</string>
+    <string name="settings_partial_body">Only the parts you use most. Saves storage.</string>
+    <string name="settings_parts">Include add-on parts</string>
+    <string name="settings_parts_body">Some big apps download extra parts later. This optimizes those too.</string>
+    <string name="settings_shield">Protect banking and security apps</string>
+    <string name="settings_shield_body">They’re never optimized or put to sleep.</string>
+    <plurals name="settings_shield_found">
+        <item quantity="one">%1$d found. It’s never optimized or put to sleep.</item>
+        <item quantity="other">%1$d found. They’re never optimized or put to sleep.</item>
+    </plurals>
+    <string name="settings_heat">Pauses when the phone is hot</string>
+    <string name="settings_heat_body">At %1$d°C. Your phone is %2$s now.</string>
+    <string name="settings_connection">Connection</string>
+    <string name="settings_disconnect_body">And turn Wireless debugging off.</string>
+    <string name="settings_tile">Add a one-tap switch</string>
+    <string name="settings_tile_body">For Wireless debugging, next to your Wi‑Fi switch.</string>
+    <string name="settings_developer">Developer options</string>
+    <string name="settings_developer_body">Opens your phone’s settings.</string>
+    <string name="settings_theme">Theme</string>
+    <string name="theme_phone">Same as phone</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="settings_about">About</string>
+    <string name="settings_privacy_body">Nothing leaves your phone.</string>
+    <string name="settings_log_body">What the app asked Android to do.</string>
+    <string name="settings_version">Version</string>
+    <string name="settings_version_body">%1$s. Open source, Apache 2.0.</string>
+
+    <!-- Turning the shield off -->
+    <string name="shield_title">Optimize banking apps too?</string>
+    <string name="shield_body">Optimizing doesn’t touch your logins. Still, some banking apps are strict, and may refuse to open while Wireless debugging is on.</string>
+    <string name="shield_keep">Keep them protected</string>
+    <string name="shield_off">Optimize them too</string>
+
+    <!-- Privacy -->
+    <string name="privacy_title">Privacy</string>
+    <string name="privacy_lead">Nothing leaves your phone.</string>
+    <string name="privacy_tracking">No accounts, ads or tracking</string>
+    <string name="privacy_tracking_body">The app never contacts a website or a server.</string>
+    <string name="privacy_network">Why it asks for network access</string>
+    <string name="privacy_network_body">Android’s own Wireless debugging only answers over the network, even from the same phone. The app talks to this phone and refuses any other address.</string>
+    <string name="privacy_shield">Banking and security apps are protected</string>
+    <string name="privacy_shield_body">It never optimizes them or puts them to sleep unless you turn that off.</string>
+    <string name="privacy_tools">It uses Android’s own tools</string>
+    <string name="privacy_tools_body">The same job Android does at night while charging. Your logins and files are not touched, and your phone is not rooted.</string>
+
+    <!-- Activity log -->
+    <string name="log_title">Activity log</string>
+    <string name="log_lead">For bug reports. It stays on this phone and clears when you close the app.</string>
+    <string name="log_copy">Copy the log</string>
+    <string name="log_copied">Log copied</string>
+    <string name="log_empty">Nothing yet</string>
+
+    <!-- One-tap switch -->
+    <string name="tile_title">A one-tap switch</string>
+    <string name="tile_lead">Android has a Wireless debugging tile for the panel you swipe down. With it, turning it on takes one swipe and one tap, and so does turning it off.</string>
+    <string name="tile_step_1">Open Developer options.</string>
+    <string name="tile_step_2">Tap “Quick settings developer tiles”.</string>
+    <string name="tile_step_3">Turn on “Wireless debugging”.</string>
+    <string name="tile_note">The tile needs Developer options to stay on. Wireless debugging itself can still be off.</string>
+    <string name="tile_silent">Silent</string>
+    <string name="tile_dark">Dark theme</string>
+
+    <!-- Disconnect -->
+    <string name="disconnect_title">Disconnect AOTurbo?</string>
+    <string name="disconnect_body">It’s connected while Wireless debugging is on. It’s safer to turn that off when you’re not using AOTurbo. Your apps stay optimized, and next time there’s no code to type.</string>
+    <string name="disconnect_often">Come back often?</string>
+    <string name="disconnect_often_body">Add a switch that turns it on and off in one tap.</string>
+    <string name="disconnected_title">Disconnected</string>
+    <string name="disconnected_body">Wireless debugging is off again. Your apps stay optimized. Come back after your apps update.</string>
+    <string name="disconnected_still_on">Wireless debugging is still on. It’s safer to turn it off.</string>
+    <string name="disconnected_close">Close AOTurbo</string>
+
+    <!-- Setup, welcome and plan -->
+    <string name="welcome_title">Make your apps open faster</string>
+    <string name="welcome_body">An updated app is unoptimized and opens slower until Android gets to it, often overnight. AOTurbo optimizes it when you ask.</string>
+    <string name="welcome_fact_offline">No internet or account</string>
+    <string name="welcome_fact_root">No root</string>
+    <string name="welcome_fact_banking">Banking apps are protected</string>
+    <string name="welcome_start">Start setup</string>
+    <string name="welcome_privacy">Privacy and safety</string>
+    <string name="plan_title">Three steps, only once</string>
+    <string name="plan_body">AOTurbo needs a switch that Android keeps in a hidden menu. It takes you there, shows you what to tap, and brings you back. Done a step before? Tap the one you need.</string>
+    <string name="plan_step_1">Show Developer options</string>
+    <string name="plan_step_1_body">A menu that Android hides</string>
+    <string name="plan_step_2">Turn on Wireless debugging</string>
+    <string name="plan_step_2_body">Your phone must be on Wi‑Fi</string>
+    <string name="plan_step_3">Pair this phone</string>
+    <string name="plan_step_3_body">With 6 digits from Android</string>
+    <string name="plan_start">Start step 1</string>
+    <string name="setup_step">Step %1$d of 3</string>
+    <string name="setup_all_done">All 3 done</string>
+    <string name="cd_setup_all_done">All 3 steps are done</string>
+    <string name="setup_done_before">I’ve already done this</string>
+    <string name="setup_go_on_anyway">Go on anyway</string>
+    <string name="setup_hidden_by_android">Some newer phones don’t tell apps that this is on. If you’re sure it is, go on.</string>
+
+    <!-- Setup, step 1 -->
+    <string name="step1_title">Show Developer options</string>
+    <string name="step1_body">Android shows this menu after you tap one line in Settings 7 times. Then AOTurbo opens again.</string>
+    <string name="step1_early_title">It’s still hidden</string>
+    <string name="step1_early_body">AOTurbo can’t see Developer options yet. Keep tapping until Android says that you’re a developer.</string>
+    <string name="step1_tap_page">Tap “%1$s”</string>
+    <string name="step1_find_line">Find “%1$s”</string>
+    <string name="step1_tap_line_7">Tap “%1$s” 7 times in a row</string>
+    <string name="step1_tap_7">Tap it 7 times in a row</string>
+    <string name="step1_pin">Enter your PIN if Android asks</string>
+    <string name="step1_badge">Tap 7 times</string>
+    <string name="step1_done">Developer options is on</string>
+    <string name="step1_steps_for">Steps for %1$s</string>
+    <string name="step1_change">Change</string>
+    <string name="maker_sheet_title">Which phone is this?</string>
+    <string name="open_page">Open %1$s</string>
+    <string name="maker_samsung">Samsung</string>
+    <string name="maker_xiaomi">Xiaomi, Redmi, POCO</string>
+    <string name="maker_oppo">OPPO, realme, OnePlus</string>
+    <string name="maker_vivo">vivo, iQOO</string>
+    <string name="maker_transsion">Infinix, TECNO, itel</string>
+    <string name="maker_pixel">Pixel, Motorola, Nokia</string>
+    <string name="maker_other">Another phone</string>
+    <string name="hint_line_xiaomi">Older phones call it “MIUI version”.</string>
+    <string name="hint_line_vivo">Some phones keep it under “Software information”.</string>
+    <string name="hint_line_transsion">It’s near the bottom of the page.</string>
+    <string name="hint_line_pixel">It’s the last line, and Android marks it for you.</string>
+    <string name="hint_line_other">Not there? Search Settings for “build number”. Some phones call it Software version or OS version.</string>
+
+    <!-- Setup, step 2 -->
+    <string name="step2_title">Turn on Wireless debugging</string>
+    <string name="step2_body">With it, AOTurbo can ask Android to optimize your apps.</string>
+    <string name="step2_early_title">It’s still off</string>
+    <string name="step2_early_body">If you tapped Cancel in Android’s box, switch it on once more and tap Allow.</string>
+    <string name="step2_wifi_needed">Your phone must be on Wi‑Fi</string>
+    <string name="step2_wifi_ok">It’s connected now</string>
+    <string name="step2_wifi_unknown">Check that it’s connected</string>
+    <string name="step2_switch_on">Switch on “Wireless debugging”</string>
+    <string name="step2_allow">Tap Allow when Android asks</string>
+    <string name="step2_open">Open Wireless debugging</string>
+    <string name="step2_done">Wireless debugging is on</string>
+    <string name="step2_samsung">Samsung’s Auto Blocker can switch this off again. You find it in Settings, under Security and privacy.</string>
+    <string name="step2_usb_debugging">USB debugging</string>
+    <string name="nowifi_title">Connect to Wi‑Fi first</string>
+    <string name="nowifi_body">Android turns Wireless debugging on only while your phone is on Wi‑Fi. No internet is needed, and another phone’s hotspot works too.</string>
+    <string name="nowifi_action">Choose a Wi‑Fi network</string>
+    <string name="nowifi_done">Wi‑Fi is connected</string>
+
+    <!-- Setup, step 3 -->
+    <string name="step3_title">Pair this phone</string>
+    <string name="step3_body">A code from Android proves that you allow AOTurbo. You do this only once.</string>
+    <string name="step3_tap_pair">Tap “Pair device with pairing code”</string>
+    <string name="step3_type">Type the 6 digits in AOTurbo’s message</string>
+    <string name="step3_type_hint">It’s at the top of the screen. If it’s gone, swipe down.</string>
+    <string name="step3_xiaomi">On Xiaomi phones, first set Settings, Notifications, Notification shade to the Android style. Without it, the code can’t be typed in the message.</string>
+    <string name="step3_by_hand">Rather type it in the app?</string>
+    <string name="step3_by_hand_action">Type here</string>
+    <string name="step3_get_code">Get the code</string>
+    <string name="step3_paired_before">I’ve already paired</string>
+    <string name="step3_picture_digits">Android shows 6 digits</string>
+    <string name="hand_title">Type the code here</string>
+    <string name="hand_title_no_notes">Notifications are off, so type it here</string>
+    <string name="hand_body">Android closes its box when you leave it. Open the two apps side by side in split screen, then copy both numbers.</string>
+    <string name="hand_code">Code</string>
+    <string name="hand_code_hint">6 digits</string>
+    <string name="hand_port">Port</string>
+    <string name="hand_port_hint">5 digits</string>
+    <string name="hand_pair">Pair</string>
+    <string name="hand_notes_on">Turn notifications on</string>
+    <string name="hand_code_wrong">The code has 6 digits.</string>
+    <string name="hand_port_wrong">The port is the 5 digits after the colon.</string>
+    <string name="refused_code_title">That code didn’t work</string>
+    <string name="refused_code_body">Codes change every time Android’s box opens. Open it again and type the new one.</string>
+    <string name="refused_code_picture">Android shows a new code each time</string>
+    <string name="refused_code_again">Get a new code</string>
+    <string name="refused_code_by_hand">Type it in the app instead</string>
+    <string name="allset_title">You’re all set</string>
+    <string name="allset_body">AOTurbo is connecting to this phone. Next time, there is nothing to pair.</string>
+    <string name="notfound_title">Can’t find the connection</string>
+    <string name="notfound_body">Turn Wireless debugging off and on again. If that doesn’t help, type the 5 digits after the colon.</string>
+    <string name="notfound_again">Look again</string>
+    <string name="os_address_label">IP address &amp; Port</string>
+    <string name="os_pair_with_device">Pair with device</string>
+    <string name="os_android_version">Android version</string>
+
+    <!-- Notifications. Title first, then one short line. -->
+    <string name="channel_run_name">Optimizing</string>
+    <string name="channel_run_description">How far a run is, while you use other apps</string>
+    <string name="channel_pairing_name">Pairing</string>
+    <string name="channel_pairing_description">Takes the 6 digits that Android shows during setup</string>
+    <string name="channel_guide_name">Setup steps</string>
+    <string name="channel_guide_description">Shows the next step on top of Android’s settings</string>
+    <plurals name="note_run_title">
+        <item quantity="one">%1$d of %2$d app optimized</item>
+        <item quantity="other">%1$d of %2$d apps optimized</item>
+    </plurals>
+    <string name="note_run_body">Now %1$s, %2$.1f°C</string>
+    <string name="note_run_hot_title">Phone is cooling down</string>
+    <plurals name="note_run_hot_body">
+        <item quantity="one">%1$d of %2$d app optimized. It starts by itself.</item>
+        <item quantity="other">%1$d of %2$d apps optimized. The rest start by themselves.</item>
+    </plurals>
+    <plurals name="note_done_title">
+        <item quantity="one">%1$d app optimized</item>
+        <item quantity="other">%1$d apps optimized</item>
+    </plurals>
+    <plurals name="note_done_title_partial">
+        <item quantity="one">%1$d app partially optimized</item>
+        <item quantity="other">%1$d apps partially optimized</item>
+    </plurals>
+    <string name="note_done_body">Tap to go back and disconnect.</string>
+    <string name="note_done_lost_body">The connection dropped. Tap to go back.</string>
+    <string name="note_action_enter_code">Enter code</string>
+    <string name="note_build_title">Tap “%1$s” 7 times</string>
+    <string name="note_build_body">Then AOTurbo opens again.</string>
+    <string name="note_build_body_inside">It’s inside “%1$s”.</string>
+    <string name="note_step1_done_title">Step 1 is done</string>
+    <string name="note_step1_done_body">Tap to go on to step 2.</string>
+    <string name="note_wireless_title">Switch on “Wireless debugging”</string>
+    <string name="note_wireless_body">Then tap Allow. AOTurbo opens again.</string>
+    <string name="note_step2_done_title">Step 2 is done</string>
+    <string name="note_step2_done_body">Tap to go on to step 3.</string>
+    <string name="note_pair_waiting_title">Tap “Pair device with pairing code”</string>
+    <string name="note_pair_waiting_body">Then type the 6 digits here.</string>
+    <string name="note_pair_code_title">Type the 6 digits here</string>
+    <string name="note_pair_code_body">Android is showing them now.</string>
+    <string name="note_pair_port_title">Type the port and the code</string>
+    <string name="note_pair_port_body">Both numbers from Android’s box, like 37123 482910.</string>
+    <string name="note_pair_format_title">That’s not 6 digits</string>
+    <string name="note_pair_format_body">Type only the 6 digits that Android shows.</string>
+    <string name="note_pair_working_title">Pairing</string>
+    <string name="note_pair_working_body">This takes a few seconds.</string>
+    <string name="note_pair_refused_title">That code didn’t work</string>
+    <string name="note_pair_refused_body">Tap “Pair device with pairing code” again for a new one.</string>
+    <string name="note_pair_hint_code">6 digits</string>
+    <string name="note_pair_hint_port_and_code">Port and code</string>
+    <string name="note_paired_title">Paired. All 3 steps are done</string>
+    <string name="note_paired_body">Tap to check your apps.</string>
+    <string name="note_again_title">Switch on “Wireless debugging”</string>
+    <string name="note_again_body">You’re still paired, so AOTurbo connects by itself.</string>
+    <string name="note_again_done_title">Wireless debugging is on</string>
+    <string name="note_off_title">Switch off “Wireless debugging”</string>
+    <string name="note_off_body">AOTurbo opens again when it’s off.</string>
+    <string name="note_off_done_title">Wireless debugging is off</string>
+    <string name="note_back_body">Tap to go back to AOTurbo.</string>
 </resources>

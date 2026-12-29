@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-29
+
+### Added
+- **New design on every screen,** in light and dark: a Home with one line that says what matters and one button, a searchable app list with filters, a Clean up tab, a detail view for each app, and settings of their own. Fits small phones, large text, phones held sideways, unfolded phones and tablets.
+- **Guided first-time setup** in three steps, starting before Developer options is switched on. It shows the way for the phone's maker, opens the right settings page, puts the next step in a notification, notices when a step is done, and opens AOTurbo again where the phone allows it. Every step can be skipped.
+- **New logo,** with a tinted icon for Android 13 and later and a notification icon.
+- **Follows what you do:** a paired phone connects by itself when Wireless debugging is on, and a dropped connection is shown right away. Checking changes nothing on the phone.
+- **Protect a single app** by hand, and **wake apps again** after putting them to sleep.
+- **Theme setting:** same as phone, light or dark.
+- [Design & Brand Guidelines](docs/DESIGN_GUIDELINES.md) for contributors, and previews of every screen with made-up apps.
+
+### Changed
+- One word for each status everywhere: **Optimized, Partially optimized, Unoptimized, Protected**. The buttons say Optimize instead of Boost.
+- All words are in `strings.xml`, ready for translations, and layouts work right to left.
+- Colors are the same on every phone and no longer taken from the wallpaper.
+- The state that outlives a screen moved from one large view model into `DeviceConnection`, `AppCatalog` and the coordinators, and what may happen to an app is decided in `AppRules` alone.
+
+### Security
+- Screenshots stay blocked until AOTurbo is connected, now from before the first frame and also when a connection drops.
+- The activity log leaves out network addresses and pairing codes before it stores a line, and a copy of it is marked as sensitive on the clipboard.
+- App details and lists are cleared as soon as the connection ends. Permissions are unchanged.
+
 ## [1.1.0] - 2026-12-27
 
 ### Added

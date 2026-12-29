@@ -1,5 +1,6 @@
 package com.aoturbo.app.core.adb
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -11,12 +12,43 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import androidx.annotation.StringRes
 import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
+import com.aoturbo.app.R
+import com.aoturbo.app.core.device.AppLauncher
 import com.aoturbo.app.core.security.LocalNetworkGuard
-import com.aoturbo.app.ui.MainActivity
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 data class PairingEndpoint(val host: String?, val port: Int)
+
+/** What came of the pairing notification so far. Null while nothing has been typed. */
+enum class PairingOutcome {
+    PAIRED,
+
+    /** Android did not accept the code. The person can type another one. */
+    REFUSED,
+
+    /** The person pressed Cancel, or nobody typed a code in time. */
+    ENDED
+}
+
+/** What the pairing notification says. */
+enum class PairingNote(@StringRes val title: Int, @StringRes val body: Int) {
+    /** Android's code is not on screen yet. */
+    WAITING(R.string.note_pair_waiting_title, R.string.note_pair_waiting_body),
+
+    /** Android shows its code now, and the port was found. */
+    TYPE_CODE(R.string.note_pair_code_title, R.string.note_pair_code_body),
+
+    /** More than one pairing service answered from this phone, so the port has to be typed too. */
+    TYPE_PORT_AND_CODE(R.string.note_pair_port_title, R.string.note_pair_port_body),
+    NOT_A_CODE(R.string.note_pair_format_title, R.string.note_pair_format_body),
+    WORKING(R.string.note_pair_working_title, R.string.note_pair_working_body),
+    REFUSED(R.string.note_pair_refused_title, R.string.note_pair_refused_body)
+}
 
 /**
  * Guides Android 11+ Wireless Debugging pairing via a Direct-Reply Notification
@@ -37,6 +69,12 @@ object PairingNotificationHelper {
     private const val MDNS_DISCOVERY_TIMEOUT_MS = 5 * 60 * 1000L // 5 min safety release
     private const val MAX_MDNS_RESOLVE_QUEUE = 16
     private const val MAX_MDNS_RESOLVE_ATTEMPTS = 32
+
+    private val _outcome = MutableStateFlow<PairingOutcome?>(null)
+    val outcome: StateFlow<PairingOutcome?> = _outcome.asStateFlow()
+
+    @Volatile
+    private var note: PairingNote = PairingNote.WAITING
 
     private val stateLock = Any()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -67,12 +105,9 @@ object PairingNotificationHelper {
             sessionGeneration
         }
 
+        _outcome.value = null
         startMdnsPairingDiscovery(appCtx, myGen)
-        showInputNotification(
-            context = appCtx,
-            title = "AOTurbo Pairing Ready",
-            body = "Open Wireless debugging → Pair with pairing code, then pull down and reply 'port code' (or just 'code' once auto-detected)."
-        )
+        showInputNotification(appCtx, PairingNote.WAITING)
     }
 
     fun stopPairingHelper(context: Context, dismissNotification: Boolean = true) {
@@ -87,8 +122,7 @@ object PairingNotificationHelper {
         }
         cancelReplyPendingIntent(appCtx)
         if (dismissNotification) {
-            val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.cancel(NOTIFICATION_ID)
+            dismissNotification(appCtx)
         }
     }
 
@@ -166,8 +200,7 @@ object PairingNotificationHelper {
                         }
 
                         override fun onServiceResolved(info: NsdServiceInfo) {
-                            var notifyTitle: String? = null
-                            var notifyBody: String? = null
+                            var nextNote: PairingNote? = null
                             val freshLocal = LocalNetworkGuard.getAllLocalAddresses()
                             synchronized(stateLock) {
                                 resolveInFlight = false
@@ -189,23 +222,15 @@ object PairingNotificationHelper {
                                         if (distinctEndpoints.size > 1) {
                                             endpointConflictDetected = true
                                             discoveredEndpoint = null
-                                            notifyTitle = "Multiple Pairing Services Detected"
-                                            notifyBody = "Enter 'port code' manually for safety."
+                                            nextNote = PairingNote.TYPE_PORT_AND_CODE
                                         } else if (!endpointConflictDetected && distinctEndpoints.size == 1) {
                                             discoveredEndpoint = ep
-                                            notifyTitle = "Pairing Port Found ($port)!"
-                                            notifyBody = "Tap 'Enter Code' below and enter ONLY the 6-digit pairing code."
+                                            nextNote = PairingNote.TYPE_CODE
                                         }
                                     }
                                 }
                             }
-                            if (notifyTitle != null && notifyBody != null) {
-                                showInputNotification(
-                                    context = context,
-                                    title = notifyTitle!!,
-                                    body = notifyBody!!
-                                )
-                            }
+                            nextNote?.let { showInputNotification(context, it) }
                             drainNext()
                         }
                     })
@@ -237,11 +262,7 @@ object PairingNotificationHelper {
                         }
                     }
                     if (resetNotification) {
-                        showInputNotification(
-                            context = context,
-                            title = "AOTurbo Pairing Ready",
-                            body = "Open Wireless debugging → Pair with pairing code, then pull down and reply 'port code' (or just 'code' once auto-detected)."
-                        )
+                        showInputNotification(context, PairingNote.WAITING)
                     }
                 }
 
@@ -266,7 +287,10 @@ object PairingNotificationHelper {
             discoveryListener = listener
             try {
                 mgr.discoverServices("_adb-tls-pairing._tcp.", NsdManager.PROTOCOL_DNS_SD, listener)
-                val autoStop = Runnable { stopPairingHelper(context.applicationContext, dismissNotification = true) }
+                val autoStop = Runnable {
+                    stopPairingHelper(context.applicationContext, dismissNotification = true)
+                    reportOutcome(PairingOutcome.ENDED)
+                }
                 timeoutRunnable = autoStop
                 mainHandler.postDelayed(autoStop, MDNS_DISCOVERY_TIMEOUT_MS)
             } catch (_: Throwable) {
@@ -299,14 +323,25 @@ object PairingNotificationHelper {
         }
     }
 
-    fun showInputNotification(context: Context, title: String, body: String) {
+    /** Tells the setup screens how it went. */
+    internal fun reportOutcome(result: PairingOutcome) {
+        _outcome.value = result
+    }
+
+    fun showInputNotification(context: Context, note: PairingNote) {
+        this.note = note
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify(NOTIFICATION_ID, buildInputNotification(context))
+    }
+
+    /** The notification as it should look now. The setup guide also runs its foreground service with it. */
+    fun buildInputNotification(context: Context): Notification {
         ensureChannel(context)
-        val detectedPort = discoveredEndpoint?.port
-        val hint = if (detectedPort != null) {
-            "6-digit code (port $detectedPort detected)"
-        } else {
-            "port code (e.g. 37123 482910)"
-        }
+        val title = context.getString(note.title)
+        val body = context.getString(note.body)
+        val hint = context.getString(
+            if (discoveredEndpoint != null) R.string.note_pair_hint_code else R.string.note_pair_hint_port_and_code
+        )
 
         val remoteInput = RemoteInput.Builder(KEY_REPLY_TEXT)
             .setLabel(hint)
@@ -324,8 +359,8 @@ object PairingNotificationHelper {
         val replyPendingIntent = PendingIntent.getBroadcast(context, 1, replyIntent, replyFlags)
 
         val replyAction = NotificationCompat.Action.Builder(
-            android.R.drawable.ic_menu_send,
-            "Enter Code",
+            R.drawable.ic_notification,
+            context.getString(R.string.note_action_enter_code),
             replyPendingIntent
         ).addRemoteInput(remoteInput).build()
 
@@ -340,66 +375,58 @@ object PairingNotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+        return NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setColor(context.getColor(R.color.ic_launcher_background))
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setVisibility(NotificationCompat.VISIBILITY_SECRET)
             .setLocalOnly(true)
             .setOngoing(true)
             .addAction(replyAction)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Cancel", cancelPendingIntent)
+            .addAction(R.drawable.ic_close, context.getString(R.string.action_cancel), cancelPendingIntent)
             .build()
-
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(NOTIFICATION_ID, notification)
     }
 
-    fun showResultNotification(context: Context, success: Boolean, message: String) {
+    /** Shown after the phone accepted the code. The tap is the way back if AOTurbo can't open by itself. */
+    fun showPairedNotification(context: Context) {
         ensureChannel(context)
-        val openIntent = Intent(context, MainActivity::class.java).apply {
-            setPackage(context.packageName)
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val openPending = PendingIntent.getActivity(
-            context,
-            3,
-            openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
+        val body = context.getString(R.string.note_paired_body)
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(
-                if (success) android.R.drawable.checkbox_on_background
-                else android.R.drawable.stat_notify_error
-            )
-            .setContentTitle(if (success) "Paired with AOTurbo!" else "Pairing Failed")
-            .setContentText(message)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+            .setSmallIcon(R.drawable.ic_notification)
+            .setColor(context.getColor(R.color.ic_launcher_background))
+            .setContentTitle(context.getString(R.string.note_paired_title))
+            .setContentText(body)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setLocalOnly(true)
             .setAutoCancel(true)
-            .setContentIntent(openPending)
+            .setContentIntent(AppLauncher.openPendingIntent(context, requestCode = 3))
             .build()
 
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.notify(NOTIFICATION_ID, notification)
     }
 
+    fun dismissNotification(context: Context) {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.cancel(NOTIFICATION_ID)
+    }
+
     private fun ensureChannel(context: Context) {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (nm.getNotificationChannel(CHANNEL_ID) == null) {
-            val ch = NotificationChannel(
+        // Creating a channel again only updates its name and description, for example after a language change.
+        nm.createNotificationChannel(
+            NotificationChannel(
                 CHANNEL_ID,
-                "Wireless Debugging Pairing",
+                context.getString(R.string.channel_pairing_name),
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Enter Wireless Debugging pairing code directly from the notification shade"
+                description = context.getString(R.string.channel_pairing_description)
             }
-            nm.createNotificationChannel(ch)
-        }
+        )
     }
 }

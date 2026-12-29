@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Menu names from the page that AOTurbo opens to the line that has to be tapped, by phone maker.
+  They must match what the phone shows, so translate them with the words of that maker's own settings.
+-->
+<resources>
+    <string-array name="path_samsung">
+        <item>About phone</item>
+        <item>Software information</item>
+        <item>Build number</item>
+    </string-array>
+    <string-array name="path_xiaomi">
+        <item>About phone</item>
+        <item>OS version</item>
+    </string-array>
+    <string-array name="path_oppo">
+        <item>About device</item>
+        <item>Version</item>
+        <item>Build number</item>
+    </string-array>
+    <string-array name="path_vivo">
+        <item>About phone</item>
+        <item>Software version</item>
+    </string-array>
+    <string-array name="path_transsion">
+        <item>My phone</item>
+        <item>Build number</item>
+    </string-array>
+    <string-array name="path_pixel">
+        <item>About phone</item>
+        <item>Build number</item>
+    </string-array>
+    <string-array name="path_other">
+        <item>About phone</item>
+        <item>Build number</item>
+    </string-array>
+</resources>

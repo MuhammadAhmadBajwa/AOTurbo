@@ -2,13 +2,18 @@ package com.aoturbo.app.data.repository
 
 import com.aoturbo.app.core.adb.AdbClient
 import com.aoturbo.app.core.security.PackageNameValidator
+import com.aoturbo.app.core.security.isSelfPackage
 import com.aoturbo.app.domain.model.AppPowerInfo
 import com.aoturbo.app.domain.model.CacheTrimResult
 import com.aoturbo.app.domain.model.StandbyBucket
 import com.aoturbo.app.domain.model.StorageHealthInfo
 import com.aoturbo.app.domain.parser.MaintenanceOutputParser
-import com.aoturbo.app.ui.isSelfPackage
+import com.aoturbo.app.domain.parser.ShellRefusalParser
+import java.io.IOException
 import kotlin.math.roundToInt
+
+/** The command ran, but the phone did not allow the change. Some makers need one more switch for this. */
+class ChangeRefusedException : IOException("The phone refused the change")
 
 /**
  * Local Wireless ADB repository for safe storage maintenance (cache trim, fstrim, PSI I/O)
@@ -66,11 +71,6 @@ class MaintenanceRepository(
         return Result.success(out.ifBlank { "Flash storage trim completed." })
     }
 
-    suspend fun readAllStandbyBuckets(): Map<String, StandbyBucket> {
-        val raw = adbClient.runShell("am get-standby-bucket").getOrNull() ?: return emptyMap()
-        return MaintenanceOutputParser.parseAllStandbyBuckets(raw)
-    }
-
     suspend fun readAppPowerInfo(packageName: String, uid: Int): Result<AppPowerInfo> {
         if (!PackageNameValidator.isValid(packageName)) {
             return Result.failure(IllegalArgumentException("Invalid package name"))
@@ -118,7 +118,7 @@ class MaintenanceRepository(
             StandbyBucket.RESTRICTED -> bucket.cliName
             else -> StandbyBucket.WORKING_SET.cliName
         }
-        return adbClient.runShell("am set-standby-bucket $packageName $target").map { }
+        return runChange("am set-standby-bucket $packageName $target")
     }
 
     suspend fun setBackgroundExecutionRestricted(packageName: String, uid: Int, restricted: Boolean): Result<Unit> {
@@ -132,9 +132,10 @@ class MaintenanceRepository(
             return Result.failure(IllegalArgumentException("Only user app UIDs can be restricted"))
         }
         val mode = if (restricted) "ignore" else "allow"
-        val r1 = adbClient.runShell("appops set $packageName RUN_IN_BACKGROUND $mode")
-        if (r1.isFailure) return Result.failure(r1.exceptionOrNull()!!)
-        return adbClient.runShell("appops set $packageName RUN_ANY_IN_BACKGROUND $mode").map { }
+        return runChanges(
+            "appops set $packageName RUN_IN_BACKGROUND $mode",
+            "appops set $packageName RUN_ANY_IN_BACKGROUND $mode"
+        )
     }
 
     suspend fun setBackgroundDataBlocked(uid: Int, blocked: Boolean): Result<Unit> {
@@ -142,7 +143,7 @@ class MaintenanceRepository(
             return Result.failure(IllegalArgumentException("Only user app UIDs can be restricted"))
         }
         val action = if (blocked) "add" else "remove"
-        return adbClient.runShell("cmd netpolicy $action restrict-background-blacklist $uid").map { }
+        return runChange("cmd netpolicy $action restrict-background-blacklist $uid")
     }
 
     suspend fun resetAppPowerToDefault(packageName: String, uid: Int): Result<Unit> {
@@ -155,14 +156,25 @@ class MaintenanceRepository(
         if (!PackageNameValidator.isUserApplicationUid(uid)) {
             return Result.failure(IllegalArgumentException("Only user app UIDs can be restricted"))
         }
-        val r1 = adbClient.runShell("am set-standby-bucket $packageName working_set")
-        if (r1.isFailure) return Result.failure(r1.exceptionOrNull()!!)
-        val r2 = adbClient.runShell("appops set $packageName RUN_IN_BACKGROUND allow")
-        if (r2.isFailure) return Result.failure(r2.exceptionOrNull()!!)
-        val r3 = adbClient.runShell("appops set $packageName RUN_ANY_IN_BACKGROUND allow")
-        if (r3.isFailure) return Result.failure(r3.exceptionOrNull()!!)
-        val r4 = adbClient.runShell("cmd netpolicy remove restrict-background-blacklist $uid")
-        if (r4.isFailure) return Result.failure(r4.exceptionOrNull()!!)
+        return runChanges(
+            "am set-standby-bucket $packageName working_set",
+            "appops set $packageName RUN_IN_BACKGROUND allow",
+            "appops set $packageName RUN_ANY_IN_BACKGROUND allow",
+            "cmd netpolicy remove restrict-background-blacklist $uid"
+        )
+    }
+
+    private suspend fun runChanges(vararg commands: String): Result<Unit> {
+        for (command in commands) {
+            val result = runChange(command)
+            if (result.isFailure) return result
+        }
         return Result.success(Unit)
     }
+
+    /** Runs a command that changes something, and reads the output for a refusal. */
+    private suspend fun runChange(command: String): Result<Unit> =
+        adbClient.runShell(command).mapCatching { output ->
+            if (ShellRefusalParser.isRefused(output)) throw ChangeRefusedException()
+        }
 }

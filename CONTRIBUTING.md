@@ -12,9 +12,10 @@ Thank you for your interest in contributing to **AOTurbo**! This document outlin
 4. [Branching Workflow](#branching-workflow)
 5. [Commit Message Convention](#commit-message-convention)
 6. [Coding & Architecture Standards](#coding--architecture-standards)
-7. [Testing & Verification](#testing--verification)
-8. [Pull Request Process](#pull-request-process)
-9. [Releases](#releases)
+7. [Design & Words](#design--words)
+8. [Testing & Verification](#testing--verification)
+9. [Pull Request Process](#pull-request-process)
+10. [Releases](#releases)
 
 ---
 
@@ -125,9 +126,24 @@ Please read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/CODING_STANDA
 - Follow official Kotlin code style (`kotlin.code.style=official`) and `.editorconfig`.
 - Respect MAD layer boundaries (`core/`, `domain/`, `data/`, `di/`, `ui/`).
 - Keep `domain/` pure Kotlin with zero Android framework dependencies.
-- Keep Jetpack Compose components stateless and hoist state to `MainViewModel`.
+- Keep Jetpack Compose components stateless and hoist state to the view model of their area.
+- Ask `AppRules` before anything changes an app. Never decide it in a screen.
 - Declare all dependency versions in `gradle/libs.versions.toml`.
-- Keep all strings localizable in `app/src/main/res/values/strings.xml` where appropriate.
+- Keep every text a person reads in `app/src/main/res/values/strings.xml`.
+
+---
+
+## Design & Words
+
+[docs/DESIGN_GUIDELINES.md](docs/DESIGN_GUIDELINES.md) explains the colors, type, components, status words and the logo, and has a step by step guide for adding a screen. You don't need to be a designer: use the shared components, keep one main button on a screen, and look at your change in the previews (`@ScreenPreviews`).
+
+Good first contributions:
+
+- **The names in your phone's settings.** Setup shows a path for each phone maker (`ui/setup/PhoneGuide.kt`). If yours says something else, tell us the maker and the Android version, or fix it.
+- **A translation.** All words are in one file. Copy it to `values-<language>/strings.xml` and keep the placeholders.
+- **A screen that breaks** with large text, on a small phone, or right to left.
+
+Screenshots in issues and pull requests must not show your own app list. Use the previews, which have made-up apps.
 
 ---
 

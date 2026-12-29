@@ -6,17 +6,18 @@ import android.content.Intent
 import androidx.core.app.RemoteInput
 import com.aoturbo.app.AOTurboApp
 import com.aoturbo.app.core.security.LocalNetworkGuard
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
-import java.util.concurrent.atomic.AtomicBoolean
 
 class PairingReplyReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
             PairingNotificationHelper.ACTION_CANCEL -> {
                 PairingNotificationHelper.stopPairingHelper(context, dismissNotification = true)
+                PairingNotificationHelper.reportOutcome(PairingOutcome.ENDED)
             }
 
             PairingNotificationHelper.ACTION_REPLY -> {
@@ -39,40 +40,24 @@ class PairingReplyReceiver : BroadcastReceiver() {
                             autoPort = endpoint?.port
                         )
                         if (parsed == null) {
-                            PairingNotificationHelper.showInputNotification(
-                                context = context,
-                                title = "Invalid Format — Try Again",
-                                body = "Enter 'port code' (e.g. 37123 482910), or just the 6-digit code if port was auto-detected."
-                            )
+                            val note = if (endpoint == null) PairingNote.TYPE_PORT_AND_CODE else PairingNote.NOT_A_CODE
+                            PairingNotificationHelper.showInputNotification(context, note)
                             return@launch
                         }
 
                         val (host, port, code) = parsed
-                        PairingNotificationHelper.showInputNotification(
-                            context = context,
-                            title = "Pairing on port $port...",
-                            body = "Completing TLSv1.3 SPAKE2 handshake..."
-                        )
+                        PairingNotificationHelper.showInputNotification(context, PairingNote.WORKING)
 
                         val app = context.applicationContext as? AOTurboApp ?: return@launch
-                        val adb = app.container.adbClient
-                        val res = adb.pairLocal(port, code, host)
+                        val res = app.container.adbClient.pairLocal(port, code, host)
                         if (res.isSuccess) {
                             PairingNotificationHelper.stopPairingHelper(context, dismissNotification = false)
-                            PairingNotificationHelper.showResultNotification(
-                                context = context,
-                                success = true,
-                                message = "Paired on port $port! Tap to return to AOTurbo and connect."
-                            )
+                            PairingNotificationHelper.showPairedNotification(context)
+                            PairingNotificationHelper.reportOutcome(PairingOutcome.PAIRED)
                         } else {
-                            val rawErr = res.exceptionOrNull()?.message ?: "Handshake failed"
-                            // Never echo back the 6-digit pairing code in a notification
-                            val safeErr = rawErr.replace(code, "******").take(140)
-                            PairingNotificationHelper.showInputNotification(
-                                context = context,
-                                title = "Pairing Failed — Try Again",
-                                body = "$safeErr. Re-check port & 6-digit code (format: 'port code')."
-                            )
+                            // The notification never repeats the code or the technical error.
+                            PairingNotificationHelper.showInputNotification(context, PairingNote.REFUSED)
+                            PairingNotificationHelper.reportOutcome(PairingOutcome.REFUSED)
                         }
                     } finally {
                         pairingInFlight.set(false)

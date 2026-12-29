@@ -1,6 +1,7 @@
 package com.aoturbo.app.domain.model
 
-enum class CompileMode(val flag: String, val label: String) {
-    SPEED("speed", "Full AOT (speed)"),
-    SPEED_PROFILE("speed-profile", "Profile (speed-profile)")
+/** How much of an app is compiled. The flag is what Android's compile command takes. */
+enum class CompileMode(val flag: String) {
+    SPEED("speed"),
+    SPEED_PROFILE("speed-profile")
 }

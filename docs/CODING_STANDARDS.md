@@ -18,11 +18,14 @@ Consistent code style, strong architecture boundaries, and privacy-first discipl
 
 ## 2. Jetpack Compose & UI Guidelines
 
-- **Unidirectional Data Flow (UDF):** UI observes `StateFlow<MainUiState>` via `collectAsState()` and sends user actions to `MainViewModel`.
-- **Stateless Components:** Composables under `ui/components/` must hoist state and accept explicit parameters + event callbacks (`onClick`, `onToggle`, etc.) rather than taking `MainViewModel` directly.
+- **Unidirectional Data Flow (UDF):** screens observe an immutable state via `collectAsStateWithLifecycle()` and send actions to the view model of their area. State that outlives a screen (the connection, the app list, a run) belongs to `data/`, not to a view model.
+- **Stateless Composables:** Screens take a state and a class of callbacks (`HomeActions`, `AppsActions`), components take explicit parameters. Only `AOTurboRoot` knows view models.
+- **Decisions are plain Kotlin:** Where to go next (`NavState`, `SetupFlow`), what a screen says (`HomeHero`) and what may happen to an app (`AppRules`) are pure functions with unit tests, not `if`s in a composable.
+- **Design system:** Follow [DESIGN_GUIDELINES.md](DESIGN_GUIDELINES.md). Colors, text styles and distances come from `AOTurboTheme`, `Space`, `Sizes` and `Shapes`.
 - **Material 3 & Accessibility:**
   - Always provide `contentDescription` (backed by `strings.xml`) for interactive `Icon` and `IconButton` elements.
-  - Support both dark and light themes via `MaterialTheme.colorScheme`; avoid hardcoded colors outside `ui/theme/Color.kt`.
+  - Support both dark and light themes via `AOTurboTheme.colors`; no hardcoded colors outside `ui/theme/Color.kt`.
+  - Every screen gets a preview with `@ScreenPreviews` and made-up data from `SampleData`.
 - **Performance:** Use stable keys in `LazyColumn` (`key = { it.packageName }`) and avoid allocating heavy objects or regexes inside composable bodies.
 
 ---

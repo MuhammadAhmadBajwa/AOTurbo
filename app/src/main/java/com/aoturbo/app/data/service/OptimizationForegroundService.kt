@@ -5,29 +5,29 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
-import android.content.Context
 import android.content.Intent
-import android.content.pm.ServiceInfo
-import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import com.aoturbo.app.AOTurboApp
-import com.aoturbo.app.ui.MainActivity
+import com.aoturbo.app.R
+import com.aoturbo.app.core.device.AppLauncher
+import com.aoturbo.app.domain.model.CompileMode
+import com.aoturbo.app.domain.model.OptimizationRun
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import java.util.Locale
 
 /**
- * Keeps long batch ART optimizations alive safely when the user switches apps or locks the screen,
- * showing live progress, battery temperature, and a one-tap Stop button in the notification shade.
+ * Keeps a run alive when the person switches apps or locks the screen, and shows how far it is
+ * in a quiet notification with a Stop button.
  */
 class OptimizationForegroundService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val notifications: NotificationManager by lazy { requireNotNull(getSystemService(NotificationManager::class.java)) }
     private var collectorStarted = false
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -38,40 +38,30 @@ class OptimizationForegroundService : Service() {
         when (intent?.action) {
             ACTION_CANCEL_BATCH -> {
                 coordinator.cancelBatch()
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
+                stopNow()
                 return START_NOT_STICKY
             }
 
             ACTION_STOP_SERVICE -> {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
+                stopNow()
                 return START_NOT_STICKY
             }
         }
 
-        ensureChannel()
-        val initial = buildNotification(coordinator.progress.value)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(
-                NOTIFICATION_ID,
-                initial,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, initial)
-        }
+        createChannel()
+        startSpecialUseForeground(NOTIFICATION_ID, buildNotification(coordinator.run.value))
 
         if (!collectorStarted) {
             collectorStarted = true
             serviceScope.launch {
-                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                coordinator.progress.collectLatest { state ->
-                    if (state.isRunning) {
-                        nm.notify(NOTIFICATION_ID, buildNotification(state))
-                    } else if (state.totalCount > 0) {
+                coordinator.run.collectLatest { run ->
+                    if (run.isRunning) {
+                        notifications.notify(NOTIFICATION_ID, buildNotification(run))
+                    } else if (run.isOver) {
                         stopForeground(STOP_FOREGROUND_REMOVE)
-                        nm.notify(COMPLETED_NOTIFICATION_ID, buildCompletedNotification(state))
+                        if (run.phase != OptimizationRun.Phase.STOPPED) {
+                            notifications.notify(COMPLETED_NOTIFICATION_ID, buildCompletedNotification(run))
+                        }
                         stopSelf()
                     }
                 }
@@ -81,92 +71,72 @@ class OptimizationForegroundService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun buildNotification(state: BatchCompileProgress): Notification {
-        val openIntent = Intent(this, MainActivity::class.java).apply {
-            setPackage(packageName)
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+    private fun buildNotification(run: OptimizationRun): Notification {
+        val done = run.doneCount
+        val title = if (run.isCoolingDown) {
+            getString(R.string.note_run_hot_title)
+        } else {
+            resources.getQuantityString(R.plurals.note_run_title, run.total, done, run.total)
         }
-        val openPending = PendingIntent.getActivity(
-            this,
-            10,
-            openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val cancelIntent = Intent(this, OptimizationForegroundService::class.java).apply {
-            setPackage(packageName)
-            action = ACTION_CANCEL_BATCH
+        val body = if (run.isCoolingDown) {
+            resources.getQuantityString(R.plurals.note_run_hot_body, run.total, done, run.total)
+        } else {
+            getString(R.string.note_run_body, run.current?.appName.orEmpty(), run.batteryTempC)
         }
+        val cancelIntent = Intent(this, OptimizationForegroundService::class.java)
+            .setPackage(packageName)
+            .setAction(ACTION_CANCEL_BATCH)
         val cancelPending = PendingIntent.getService(
             this,
-            11,
+            REQUEST_CANCEL,
             cancelIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val title = if (state.isThermalPaused) {
-            "Thermal Guard — Cooling Down"
-        } else if (state.totalCount > 0) {
-            "Optimizing ${state.currentIndex} of ${state.totalCount}"
-        } else {
-            "AOTurbo Optimizing..."
-        }
-
-        val tempStr = String.format(Locale.US, "%.1f°C", state.batteryTempC)
-        val body = if (state.currentAppName.isNotBlank()) {
-            "${state.currentAppName} • $tempStr"
-        } else {
-            state.statusText.ifBlank { "Running offline ART optimizer • $tempStr" }
-        }
-
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_notify_sync)
-            .setContentTitle(title)
-            .setContentText(body)
+        return baseNotification(title, body)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
-            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-            .setProgress(state.totalCount.coerceAtLeast(1), state.currentIndex, state.totalCount == 0)
-            .setContentIntent(openPending)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", cancelPending)
+            .setProgress(run.total.coerceAtLeast(1), done, run.total <= 1)
+            .setContentIntent(AppLauncher.openPendingIntent(this, REQUEST_OPEN_RUNNING))
+            .addAction(R.drawable.ic_stop, getString(R.string.action_stop), cancelPending)
             .build()
     }
 
-    private fun buildCompletedNotification(state: BatchCompileProgress): Notification {
-        val openIntent = Intent(this, MainActivity::class.java).apply {
-            setPackage(packageName)
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val openPending = PendingIntent.getActivity(
-            this,
-            12,
-            openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    private fun buildCompletedNotification(run: OptimizationRun): Notification {
+        val done = run.doneCount
+        val titleText = if (run.mode == CompileMode.SPEED) R.plurals.note_done_title else R.plurals.note_done_title_partial
+        val title = resources.getQuantityString(titleText, done, done)
+        val body = getString(
+            if (run.phase == OptimizationRun.Phase.INTERRUPTED) R.string.note_done_lost_body else R.string.note_done_body
         )
-
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.checkbox_on_background)
-            .setContentTitle("AOTurbo Finished")
-            .setContentText(state.statusText.ifBlank { "Optimization complete." })
-            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+        return baseNotification(title, body)
             .setAutoCancel(true)
-            .setContentIntent(openPending)
+            .setContentIntent(AppLauncher.openPendingIntent(this, REQUEST_OPEN_DONE))
             .build()
     }
 
-    private fun ensureChannel() {
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (nm.getNotificationChannel(CHANNEL_ID) == null) {
-            val ch = NotificationChannel(
+    private fun baseNotification(title: String, body: String) = NotificationCompat.Builder(this, CHANNEL_ID)
+        .setSmallIcon(R.drawable.ic_notification)
+        .setColor(getColor(R.color.ic_launcher_background))
+        .setContentTitle(title)
+        .setContentText(body)
+        .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+
+    private fun createChannel() {
+        // Creating a channel again only updates its name and description, for example after a language change.
+        notifications.createNotificationChannel(
+            NotificationChannel(
                 CHANNEL_ID,
-                "App Optimization Progress",
+                getString(R.string.channel_run_name),
                 NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "Shows live progress while AOTurbo optimizes apps in the background"
-            }
-            nm.createNotificationChannel(ch)
-        }
+            ).apply { description = getString(R.string.channel_run_description) }
+        )
+    }
+
+    private fun stopNow() {
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     override fun onDestroy() {
@@ -181,5 +151,9 @@ class OptimizationForegroundService : Service() {
         const val ACTION_START = "com.aoturbo.app.ACTION_OPT_START"
         const val ACTION_CANCEL_BATCH = "com.aoturbo.app.ACTION_OPT_CANCEL"
         const val ACTION_STOP_SERVICE = "com.aoturbo.app.ACTION_OPT_STOP"
+
+        private const val REQUEST_OPEN_RUNNING = 10
+        private const val REQUEST_CANCEL = 11
+        private const val REQUEST_OPEN_DONE = 12
     }
 }

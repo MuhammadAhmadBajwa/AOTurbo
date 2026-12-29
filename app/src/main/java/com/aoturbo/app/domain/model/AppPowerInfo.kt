@@ -1,19 +1,15 @@
 package com.aoturbo.app.domain.model
 
-enum class StandbyBucket(
-    val code: Int,
-    val cliName: String,
-    val friendlyLabel: String,
-    val description: String
-) {
-    EXEMPTED(5, "exempted", "Exempt", "System-exempted from battery restrictions"),
-    ACTIVE(10, "active", "Active", "Full background access; highest battery use"),
-    WORKING_SET(20, "working_set", "Standard", "Balanced everyday background sync"),
-    FREQUENT(30, "frequent", "Frequent", "Moderately limited background jobs"),
-    RARE(40, "rare", "Sleeping", "Strict background limits; wakes rarely"),
-    RESTRICTED(45, "restricted", "Deep sleep", "Heaviest idle savings; runs only when opened"),
-    NEVER(50, "never", "Unused", "Never launched; completely paused"),
-    UNKNOWN(-1, "working_set", "Unknown", "Status not reported");
+/** Android's own background levels, by the code and the name that its commands use. */
+enum class StandbyBucket(val code: Int, val cliName: String) {
+    EXEMPTED(5, "exempted"),
+    ACTIVE(10, "active"),
+    WORKING_SET(20, "working_set"),
+    FREQUENT(30, "frequent"),
+    RARE(40, "rare"),
+    RESTRICTED(45, "restricted"),
+    NEVER(50, "never"),
+    UNKNOWN(-1, "working_set");
 
     val isAwakeBucket: Boolean
         get() = this == ACTIVE || this == WORKING_SET

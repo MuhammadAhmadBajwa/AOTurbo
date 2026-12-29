@@ -1,12 +1,13 @@
 package com.aoturbo.app.domain.model
 
-enum class CompileStatus(val displayLabel: String, val sortOrder: Int) {
-    VERIFY("verify", 0),
-    QUICKEN("quicken", 1),
-    SPEED_PROFILE("speed-profile", 2),
-    SPEED("speed", 3),
-    UNKNOWN("unknown", 4),
-    OTHER("other", 5);
+/** What ART reports about an app. The words for a person are in AppStatus. */
+enum class CompileStatus(val sortOrder: Int) {
+    VERIFY(0),
+    QUICKEN(1),
+    SPEED_PROFILE(2),
+    SPEED(3),
+    UNKNOWN(4),
+    OTHER(5);
 
     companion object {
         fun fromRaw(raw: String): CompileStatus = when (raw.lowercase()) {
